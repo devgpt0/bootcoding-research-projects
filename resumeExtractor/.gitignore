@@ -1,0 +1,7 @@
+.env
+__pycache__/
+*.py[cod]
+resumes.db
+resumes.sqlite3
+demo_resumes/*
+!demo_resumes/README.md
