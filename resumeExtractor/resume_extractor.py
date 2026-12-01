@@ -8,9 +8,8 @@ import html.parser
 import re
 import sqlite3
 import sys
-import json
 import os
-import time
+import tempfile
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -23,6 +22,11 @@ try:
 except ImportError:
     # Environment variables can still be set by the shell if python-dotenv is absent.
     pass
+
+from llm_inference import (
+    find_missing_social_profiles_with_retry,
+    infer_role_with_retry,
+)
 
 try:
     import textract
@@ -412,133 +416,125 @@ def save_resume(db_path: Path, record: dict[str, str]) -> None:
         )
 
 
-def infer_role_with_gemini(record: dict[str, str], model: str) -> str:
-    """Infer a missing role from selected extracted fields using Gemini."""
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is not set; role inference was skipped.")
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError as exc:
-        raise RuntimeError("Missing Gemini SDK. Install requirements with: python -m pip install -r requirements.txt") from exc
-    def redact(value: str) -> str:
-        value = EMAIL_RE.sub("[redacted email]", value)
-        value = PHONE_RE.sub("[redacted phone]", value)
-        value = re.sub(r"(?:https?://|www\.)\S+", "[redacted link]", value, flags=re.I)
-        for private_value in (record.get("name", ""), record.get("location", ""), record.get("mobile", ""),
-                              record.get("email", ""), record.get("linkedin", ""), record.get("github", "")):
-            if private_value and len(private_value.strip()) > 2:
-                value = re.sub(re.escape(private_value.strip()), "[redacted]", value, flags=re.I)
-        return value[:3000]
-
-    # Keep the cloud prompt minimal: no raw resume, contact details, links, or work narratives.
-    evidence = {
-        "technical_skills": redact(record.get("technical_skills", "")),
-        "project_titles": redact(record.get("projects", "")),
-    }
-    if not any(evidence.values()):
-        return ""
-    schema = {
-        "type": "object",
-        "properties": {
-            "role": {"type": "string"},
-            "confidence": {"type": "number"},
-        },
-        "required": ["role", "confidence"],
-    }
-    try:
-        client = genai.Client(
-            api_key=api_key,
-            http_options=types.HttpOptions(
-                timeout=30_000,
-                retry_options=types.HttpRetryOptions(attempts=1),
-            ),
-        )
-        response = client.models.generate_content(
-            model=model,
-            contents=("Infer one concise professional role title supported by these extracted skills, projects, "
-                      "and experience. Do not infer seniority without evidence. If evidence is insufficient, "
-                      "return an empty role and confidence 0.\n" + json.dumps(evidence, ensure_ascii=False)),
-            config={"response_mime_type": "application/json", "response_json_schema": schema, "temperature": 0},
-        )
-        answer = json.loads(response.text or "{}")
-        role = clean(str(answer.get("role", "")))
-        confidence = float(answer.get("confidence", 0))
-        return role if role and confidence >= 0.65 else ""
-    except Exception as exc:
-        raise RuntimeError(f"Gemini role inference failed: {exc}") from exc
-
-
-def infer_role_with_retry(record: dict[str, str], model: str, fallback_model: str = "", attempts: int = 3) -> str:
-    """Retry transient Gemini/network failures with short exponential backoff."""
-    transient_markers = (
-        "timeout", "timed out", "temporarily", "connection", "network", "dns",
-        "nodename", "name or service not known", "429", "500", "502", "503", "504",
-        "resource_exhausted", "unavailable",
-    )
-    last_error: RuntimeError | None = None
-    for attempt in range(attempts):
-        print(f"Inferring missing role with Gemini (attempt {attempt + 1}/{attempts})...", flush=True)
-        try:
-            return infer_role_with_gemini(record, model)
-        except RuntimeError as exc:
-            last_error = exc
-            message = str(exc).lower()
-            if not any(marker in message for marker in transient_markers):
-                break
-            if attempt + 1 >= attempts:
-                break
-            delay = min(2 ** attempt, 8)
-            print(f"Gemini temporary failure; retry {attempt + 2}/{attempts} in {delay}s.", file=sys.stderr)
-            time.sleep(delay)
-    if fallback_model and fallback_model != model:
-        print(f"Primary Gemini model unavailable; trying fallback model {fallback_model}.", flush=True)
-        return infer_role_with_gemini(record, fallback_model)
-    if last_error:
-        raise last_error
-    return ""
-
 
 def supported_files(folder: Path) -> list[Path]:
     ignored = {".md"}
     return sorted(path for path in folder.iterdir() if path.is_file() and path.suffix.lower() not in ignored and not path.name.startswith("."))
 
 
+def s3_resume_keys(s3_client, bucket: str, prefix: str) -> list[str]:
+    """List candidate files in S3; boto3 handles pagination for large prefixes."""
+    paginator = s3_client.get_paginator("list_objects_v2")
+    keys = []
+    for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        for item in page.get("Contents", []):
+            key = item["Key"]
+            if key.endswith("/") or Path(key).name.startswith(".") or Path(key).suffix.lower() == ".md":
+                continue
+            keys.append(key)
+    return sorted(keys)
+
+
+def unique_s3_candidate_keys(keys: Iterable[str]) -> list[str]:
+    """Choose one resume object per applicant ID when keys use the S3 applicant layout."""
+    selected: dict[str, str] = {}
+    for key in keys:
+        parts = key.strip("/").split("/")
+        try:
+            marker = parts.index("applicants")
+            candidate_id = parts[marker + 2] if parts[marker + 1] == "resume" else ""
+        except (ValueError, IndexError):
+            candidate_id = ""
+        # For other bucket layouts, treat each object as its own candidate.
+        group = candidate_id or key
+        selected.setdefault(group, key)
+    return list(selected.values())
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Extract resume fields from files in a folder into SQLite.")
     parser.add_argument("--input", type=Path, default=Path("demo_resumes"), help="Folder containing resume files (default: demo_resumes)")
     parser.add_argument("--database", type=Path, default=Path("resumes.db"), help="SQLite output path (default: resumes.db)")
-    parser.add_argument("--role-model", default=os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"), help="Gemini model used only when role is blank")
-    parser.add_argument("--fallback-role-model", default=os.environ.get("GEMINI_FALLBACK_MODEL", "gemini-3.1-flash-lite"), help="Fallback Gemini model for transient failures")
+    parser.add_argument("--role-model", default=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"), help="OpenAI model used only when role is blank")
+    parser.add_argument("--fallback-role-model", default=os.environ.get("OPENAI_FALLBACK_MODEL", ""), help="Optional fallback OpenAI model for transient failures")
+    parser.add_argument("--s3", action="store_true", help="Read resumes from the S3 bucket configured in .env")
+    parser.add_argument("--s3-bucket", default=os.environ.get("S3_BUCKET", ""), help="S3 bucket (defaults to S3_BUCKET in .env)")
+    parser.add_argument("--s3-prefix", default=os.environ.get("S3_PREFIX", ""), help="S3 key prefix/folder (defaults to S3_PREFIX in .env)")
+    parser.add_argument("--s3-key", action="append", default=[], help="Process one exact S3 object key; may be repeated")
+    parser.add_argument("--aws-region", default=os.environ.get("AWS_DEFAULT_REGION", ""), help="AWS region (defaults to AWS_DEFAULT_REGION in .env)")
+    parser.add_argument("--limit", type=int, default=200, help="Maximum S3 files to process (default: 200; use 0 for all)")
+    parser.add_argument("--search-profiles", action="store_true", help="Search for missing public LinkedIn/GitHub profiles using OpenAI web search")
+    parser.add_argument("--skip-role-inference", action="store_true", help="Do not infer missing role fields with OpenAI")
+    parser.add_argument("--unique-candidates", action="store_true", help="For S3 applicant folders, process one resume file per applicant ID")
     args = parser.parse_args()
 
-    if not args.input.is_dir():
+    if not args.s3 and not args.input.is_dir():
         print(f"Input folder does not exist: {args.input}", file=sys.stderr)
         return 2
-    files = supported_files(args.input)
+    s3_client = None
+    if args.s3:
+        if not args.s3_bucket:
+            print("Set S3_BUCKET in .env or pass --s3-bucket.", file=sys.stderr)
+            return 2
+        try:
+            import boto3
+            session = boto3.Session(region_name=args.aws_region or None)
+            if session.get_credentials() is None:
+                raise RuntimeError("No AWS credentials found. Configure an AWS profile or set AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY locally.")
+            s3_client = session.client("s3")
+            files = list(dict.fromkeys(args.s3_key)) if args.s3_key else s3_resume_keys(s3_client, args.s3_bucket, args.s3_prefix)
+            if args.unique_candidates:
+                files = unique_s3_candidate_keys(files)
+            if args.limit > 0:
+                files = files[:args.limit]
+        except Exception as exc:
+            print(f"Could not list S3 resumes: {exc}", file=sys.stderr)
+            return 2
+    else:
+        files = supported_files(args.input)
     if not files:
-        print(f"No resume files found in {args.input}. Add files there, then run this command again.")
+        source = f"s3://{args.s3_bucket}/{args.s3_prefix}" if args.s3 else str(args.input)
+        print(f"No resume files found in {source}.")
         return 0
     initialize_database(args.database)
     failed = 0
+    profile_search_blocked = False
     for path in files:
         try:
-            record = parse_resume(extract_text(path), str(path))
-            if not record["role"]:
+            if args.s3:
+                with tempfile.TemporaryDirectory(prefix="resume_extractor_") as temp_dir:
+                    local_path = Path(temp_dir) / ("resume" + Path(path).suffix)
+                    s3_client.download_file(args.s3_bucket, path, str(local_path))
+                    record = parse_resume(extract_text(local_path), f"s3://{args.s3_bucket}/{path}")
+            else:
+                record = parse_resume(extract_text(path), str(path))
+            if args.search_profiles and not profile_search_blocked:
+                try:
+                    profiles = find_missing_social_profiles_with_retry(record, args.role_model)
+                    record["linkedin"] = str(profiles.get("linkedin", ""))
+                    record["github"] = str(profiles.get("github", ""))
+                    found = [key for key in ("linkedin", "github") if record[key]]
+                    print(f"Profile search for {record['file']}: {', '.join(found) if found else 'no high-confidence profiles found'}")
+                except RuntimeError as exc:
+                    print(f"Profile search failed for {record['file']}: {exc}", file=sys.stderr)
+                    message = str(exc).lower()
+                    if any(marker in message for marker in ("429", "rate limit", "resource_exhausted", "403 permission_denied", "timed out", "timeout")):
+                        profile_search_blocked = True
+                        print("Profile search provider is unavailable; skipping further searches for this run.", file=sys.stderr)
+            if not args.skip_role_inference and not record["role"]:
                 try:
                     record["role"] = infer_role_with_retry(record, args.role_model, args.fallback_role_model)
                     record["role_inference_status"] = "inferred" if record["role"] else "low_confidence"
                 except RuntimeError as exc:
                     record["role_inference_status"] = "failed"
                     record["role_inference_error"] = str(exc)
-                    print(f"Role left blank for {path.name}: {exc}", file=sys.stderr)
+                    print(f"Role left blank for {record['file']}: {exc}", file=sys.stderr)
             save_resume(args.database, record)
-            print(f"Saved: {path.name}")
+            print(f"Saved: {record['file']}")
         except Exception as exc:
             failed += 1
-            print(f"Skipped: {path.name} ({exc})", file=sys.stderr)
-    print(f"Done. Database: {args.database}. Processed: {len(files) - failed}; skipped: {failed}.")
+            print(f"Skipped: {path} ({exc})", file=sys.stderr)
+    print(f"Done. Database: {args.database}. Found: {len(files)}; processed: {len(files) - failed}; skipped: {failed}.")
     return 1 if failed else 0
 
 
