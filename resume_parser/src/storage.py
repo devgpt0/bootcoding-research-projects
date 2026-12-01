@@ -66,7 +66,7 @@ class S3Source:
         session_kwargs = {"profile_name": profile} if profile else {}
         session = boto3.Session(**session_kwargs)
         client_kwargs = {
-            "config": Config(connect_timeout=15, read_timeout=60, retries={"max_attempts": 3}),
+            "config": Config(connect_timeout=15, read_timeout=300, retries={"max_attempts": 3}),
         }
         if region:
             client_kwargs["region_name"] = region

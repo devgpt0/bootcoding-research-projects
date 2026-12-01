@@ -15,6 +15,7 @@ New rows are APPENDED to the CSV, so you can keep dropping resumes in.
 import argparse
 import contextlib
 import csv
+import hashlib
 import json
 import os
 import re
@@ -35,7 +36,7 @@ EDU_STAGE_COLS = [f"{stage}_{field}" for stage in ("primary", "intermediate", "h
 COLUMNS = (["file", "name", "mobile", "email", "linkedin", "github", "role", "summary"] + EDU_STAGE_COLS +
            ["education_duration", "technical_skills", "languages", "experience_years", "experience_details",
             "intern_duration", "intern_months", "intern_experience", "location", "projects", "certifications",
-            "achievements", "notes", "error", "llm_error"
+            "achievements", "notes", "error", "llm_error", "content_hash"
              ])
 
 
@@ -148,11 +149,14 @@ LLM_MODEL = "qwen3.5:4b"
 def process_one(src, name):
     try:
         text = file_to_text(name, src.read(name))
+        normalized_text = " ".join(text.casefold().split())
+        content_hash = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
         if DUMP_DIR:
             os.makedirs(DUMP_DIR, exist_ok=True)
             with open(os.path.join(DUMP_DIR, os.path.basename(name) + ".txt"), "w", encoding="utf-8") as fh:
                 fh.write(text)
         row = to_row(name, parse_resume(text))
+        row["content_hash"] = content_hash
         if LLM_FIELDS:
             try:
                 row.update(enrich_empty_fields(text, row, LLM_FIELDS, model=LLM_MODEL))

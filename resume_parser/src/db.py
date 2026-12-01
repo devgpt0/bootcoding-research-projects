@@ -65,33 +65,42 @@ def ensure_sqlite_database(db, columns, table_name="candidates"):
     ).fetchone()
     if not exists:
         create_table(table)
-        return
-
-    existing = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
-    legacy = {column for column in existing
-              if re.fullmatch(r"edu[1-3]_(?:degree|college|start|end|grade)", column)
-              or re.fullmatch(r"secondary_(?:qualification|institution|score|year)", column)}
-    if legacy:
-        temp_table = f"{table}__education_migration"
-        db.execute(f'DROP TABLE IF EXISTS "{temp_table}"')
-        create_table(temp_table)
-        keep = [column for column in [*columns, "updated_at"] if column in existing]
-        quoted = ", ".join(f'"{column}"' for column in keep)
-        db.execute(
-            f'INSERT INTO "{temp_table}" ({quoted}) SELECT {quoted} FROM "{table}"'
-        )
-        db.execute(f'DROP TABLE "{table}"')
-        db.execute(f'ALTER TABLE "{temp_table}" RENAME TO "{table}"')
+    else:
         existing = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
+        legacy = {column for column in existing
+                  if re.fullmatch(r"edu[1-3]_(?:degree|college|start|end|grade)", column)
+                  or re.fullmatch(r"secondary_(?:qualification|institution|score|year)", column)}
+        if legacy:
+            temp_table = f"{table}__education_migration"
+            db.execute(f'DROP TABLE IF EXISTS "{temp_table}"')
+            create_table(temp_table)
+            keep = [column for column in [*columns, "updated_at"] if column in existing]
+            quoted = ", ".join(f'"{column}"' for column in keep)
+            db.execute(
+                f'INSERT INTO "{temp_table}" ({quoted}) SELECT {quoted} FROM "{table}"'
+            )
+            db.execute(f'DROP TABLE "{table}"')
+            db.execute(f'ALTER TABLE "{temp_table}" RENAME TO "{table}"')
+            existing = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
 
-    for column in columns:
-        if column not in existing:
-            kind = "REAL" if column == "experience_years" else "TEXT"
-            db.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {kind}')
+        for column in columns:
+            if column not in existing:
+                kind = "REAL" if column == "experience_years" else "TEXT"
+                db.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {kind}')
+    db.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_content_hash_uq" '
+               f'ON "{table}" ("content_hash") WHERE "content_hash" IS NOT NULL AND "content_hash" <> \'\'')
 
 
 def save_sqlite_candidate(db, columns, row, table_name="candidates"):
     table = validate_table_name(table_name)
+    content_hash = row.get("content_hash")
+    if content_hash:
+        duplicate = db.execute(
+            f'SELECT "file" FROM "{table}" WHERE "content_hash" = ? AND "file" <> ? LIMIT 1',
+            (content_hash, row.get("file", "")),
+        ).fetchone()
+        if duplicate:
+            return
     names = ", ".join(f'"{column}"' for column in columns)
     placeholders = ", ".join("?" for _ in columns)
     updates = ", ".join(
@@ -170,25 +179,44 @@ class SQLAlchemyCandidateStore:
             self.conn.execute(text(
                 f'ALTER TABLE "{table}" ADD COLUMN IF NOT EXISTS "{column}" {kind}'
             ))
+        self.conn.execute(text(
+            f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_content_hash_uq" '
+            f'ON "{table}" ("content_hash") WHERE "content_hash" IS NOT NULL AND "content_hash" <> \'\''
+        ))
         self.conn.commit()
 
     def save(self, row):
         from sqlalchemy import text
 
         table = self.table_name
+        content_hash = row.get("content_hash")
+        existing_key = self.conn.execute(
+            text(f'SELECT "file" FROM "{table}" WHERE "content_hash" = :hash AND "file" <> :file LIMIT 1'),
+            {"hash": content_hash or "", "file": row.get("file", "")},
+        ).first() if content_hash else None
+        if existing_key:
+            return
         names = ", ".join(f'"{column}"' for column in self.columns)
         params = {f"p_{i}": self._coerce_value(column, row.get(column, "")) for i, column in enumerate(self.columns)}
         placeholders = ", ".join(f":p_{i}" for i in range(len(self.columns)))
         updates = ", ".join(
             f'"{column}" = EXCLUDED."{column}"' for column in self.columns if column != "file"
         )
-        self.conn.execute(
-            text(
-                f'INSERT INTO "{table}" ({names}) VALUES ({placeholders}) '
-                f'ON CONFLICT ("file") DO UPDATE SET {updates}, "updated_at" = CURRENT_TIMESTAMP'
-            ),
-            params,
+        update_stmt = text(
+            f'UPDATE "{table}" SET ' + ", ".join(
+                f'"{column}" = :p_{i}' for i, column in enumerate(self.columns) if column != "file"
+            ) + ', "updated_at" = CURRENT_TIMESTAMP WHERE "file" = :p_0'
         )
+        existing_file = self.conn.execute(
+            text(f'SELECT 1 FROM "{table}" WHERE "file" = :file'), {"file": row.get("file", "")}
+        ).first()
+        if existing_file:
+            self.conn.execute(update_stmt, params)
+        else:
+            self.conn.execute(
+                text(f'INSERT INTO "{table}" ({names}) VALUES ({placeholders}) ON CONFLICT DO NOTHING'),
+                params,
+            )
         self.conn.commit()
 
     def existing_files(self):

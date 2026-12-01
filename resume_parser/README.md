@@ -141,6 +141,7 @@ python run_batch.py --folder resumes --out candidates.csv --workers 8 --watch  #
 ```
 - Several resumes are processed at the same time (`--workers`).
 - Finished files are remembered in `candidates.csv.done.json` and skipped next time; new rows are appended to the CSV. `--force` redoes everything.
+- PostgreSQL/SQLite rows also store a SHA-256 hash of normalized extracted text. Repeated resume contents are skipped even when uploaded with a different S3 key; reprocessing the same key updates its existing row. Existing rows get hashes only when reprocessed, and prior duplicate rows are not automatically deleted.
 - A bad file never stops the run; it gets a row with the reason in the `error` column.
 - Speed: the parser itself handled 600 text resumes in about 2 seconds. Real time is dominated by `textract` reading the files
   (text PDFs/DOCX: fast; scanned PDFs/images go through OCR: slow). Measure on your own files.
