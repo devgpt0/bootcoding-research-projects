@@ -6,25 +6,28 @@ Keep running and pick up new resumes as they arrive (checks every 60 s):
     python run_batch.py --folder resumes --out candidates.csv --workers 8 --watch
 Azure Blob instead of a folder:
     python run_batch.py --source azure --container resumes --prefix inbox/ --out candidates.csv --watch
+AWS S3 instead of a folder (uses .env or CLI flags):
+    python run_batch.py --source s3 --bucket my-resumes-bucket --out candidates.csv
 
 Files already processed are remembered in <out>.done.json and skipped next time (use --force to redo all).
 New rows are APPENDED to the CSV, so you can keep dropping resumes in.
 """
 import argparse
+import contextlib
 import csv
 import json
 import os
 import re
-import sqlite3
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
 from resume_parser import parse_resume  # noqa: E402
-from storage import LocalSource, AzureBlobSource  # noqa: E402
+from storage import LocalSource, AzureBlobSource, S3Source  # noqa: E402
 from text_reader import file_to_text  # noqa: E402
 from ollama_enrichment import ENRICHABLE_FIELDS, enrich_empty_fields  # noqa: E402
+from db import ensure_sqlite_database, open_candidate_store, save_sqlite_candidate  # noqa: E402
 
 # Education groups: Class 10 (Primary), Class 12 (Intermediate), and college/university (Higher).
 EDU_STAGE_COLS = [f"{stage}_{field}" for stage in ("primary", "intermediate", "higher")
@@ -170,81 +173,42 @@ def load_done(path):
 
 def ensure_database(db):
     """Create/update the SQLite table and migrate away obsolete edu1/edu2/edu3 columns."""
-    definitions = [f'"{column}" ' + ("REAL" if column == "experience_years" else "TEXT")
-                   for column in COLUMNS if column != "file"]
-
-    def create_table(table_name):
-        db.execute(
-            f'CREATE TABLE "{table_name}" ('
-            '"file" TEXT PRIMARY KEY, ' + ", ".join(definitions) +
-            ', "updated_at" TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)'
-        )
-
-    exists = db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='candidates'"
-    ).fetchone()
-    if not exists:
-        create_table("candidates")
-        return
-
-    existing = {row[1] for row in db.execute('PRAGMA table_info(candidates)')}
-    legacy = {column for column in existing
-              if re.fullmatch(r"edu[1-3]_(?:degree|college|start|end|grade)", column)
-              or re.fullmatch(r"secondary_(?:qualification|institution|score|year)", column)}
-    if legacy:
-        # Rebuild the table with the named education columns, copying every current field
-        # that still exists so candidate/contact and other parsed data are preserved.
-        temp_table = "candidates__education_migration"
-        db.execute(f'DROP TABLE IF EXISTS "{temp_table}"')
-        create_table(temp_table)
-        keep = [column for column in [*COLUMNS, "updated_at"] if column in existing]
-        quoted = ", ".join(f'"{column}"' for column in keep)
-        db.execute(
-            f'INSERT INTO "{temp_table}" ({quoted}) SELECT {quoted} FROM candidates'
-        )
-        db.execute('DROP TABLE candidates')
-        db.execute(f'ALTER TABLE "{temp_table}" RENAME TO candidates')
-        existing = {row[1] for row in db.execute('PRAGMA table_info(candidates)')}
-
-    for column in COLUMNS:
-        if column not in existing:
-            kind = "REAL" if column == "experience_years" else "TEXT"
-            db.execute(f'ALTER TABLE candidates ADD COLUMN "{column}" {kind}')
+    ensure_sqlite_database(db, COLUMNS)
 
 
 def save_candidate(db, row):
-    columns = COLUMNS
-    names = ", ".join(f'"{column}"' for column in columns)
-    placeholders = ", ".join("?" for _ in columns)
-    updates = ", ".join(
-        f'"{column}" = excluded."{column}"' for column in columns if column != "file"
-    )
-    db.execute(
-        f'INSERT INTO candidates ({names}) VALUES ({placeholders}) '
-        f'ON CONFLICT("file") DO UPDATE SET {updates}, "updated_at" = CURRENT_TIMESTAMP',
-        [row.get(column, "") for column in columns],
-    )
+    save_sqlite_candidate(db, COLUMNS, row)
 
 
-def run_once(src, out, workers, done, done_path, db_path):
-    todo = [n for n in src.list() if n not in done]
-    if not todo:
-        return 0
-    t0 = time.time()
-    new_file = not os.path.exists(out) or os.path.getsize(out) == 0
-    with sqlite3.connect(db_path) as db:
-        ensure_database(db)
-        with open(out, "a", newline="", encoding="utf-8-sig" if new_file else "utf-8") as f:
-            w = csv.DictWriter(f, fieldnames=COLUMNS)
-            if new_file:
+def run_once(src, out, workers, done, done_path, db_path, db_url=None, table_name=None, force=False):
+    all_files = src.list()
+    store, db_label = open_candidate_store(COLUMNS, db_path, db_url, table_name)
+    with store:
+        if out is None:
+            effective_done = set() if force else store.existing_files()
+        else:
+            effective_done = done
+        todo = [n for n in all_files if n not in effective_done]
+        if not todo:
+            return 0
+        t0 = time.time()
+        new_file = bool(out) and (not os.path.exists(out) or os.path.getsize(out) == 0)
+        csv_ctx = (
+            open(out, "a", newline="", encoding="utf-8-sig" if new_file else "utf-8")
+            if out else contextlib.nullcontext()
+        )
+        with csv_ctx as f:
+            w = csv.DictWriter(f, fieldnames=COLUMNS) if f is not None else None
+            if w is not None and new_file:
                 w.writeheader()
             with ThreadPoolExecutor(max_workers=workers) as ex:
                 futs = {ex.submit(process_one, src, n): n for n in todo}
                 for i, fut in enumerate(as_completed(futs), 1):
                     row = fut.result()
-                    w.writerow(row)
-                    save_candidate(db, row)
-                    f.flush()
+                    if w is not None:
+                        w.writerow(row)
+                        f.flush()
+                    store.save(row)
                     done.add(futs[fut])
                     if row["error"]:
                         print(f"FAILED {futs[fut]}: {row['error']}", file=sys.stderr)
@@ -252,20 +216,54 @@ def run_once(src, out, workers, done, done_path, db_path):
                         print(f"OLLAMA FAILED {futs[fut]}: {row['llm_error']}", file=sys.stderr)
                     if i % 50 == 0:
                         print(f"  {i}/{len(todo)} done")
-    with open(done_path, "w", encoding="utf-8") as f:
-        json.dump(sorted(done), f)
-    print(f"Processed {len(todo)} resumes in {time.time() - t0:.1f}s -> {out}; database updated -> {db_path}")
+    if done_path:
+        with open(done_path, "w", encoding="utf-8") as f:
+            json.dump(sorted(done), f)
+    dest = f"{out}; database updated -> {db_label}" if out else f"database updated -> {db_label}"
+    print(f"Processed {len(todo)} resumes in {time.time() - t0:.1f}s -> {dest}")
     return len(todo)
 
 
+def _load_env():
+    """Load environment variables from resume_parser/.env or repo-root .env if present."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(base_dir, ".env"), os.path.join(os.path.dirname(base_dir), ".env")):
+        if os.path.exists(candidate):
+            load_dotenv(candidate, override=False)
+
+
+def _build_source(args):
+    if args.source == "local":
+        return LocalSource(args.folder)
+    if args.source == "azure":
+        if not args.container:
+            sys.exit("--container is required when --source azure is used.")
+        return AzureBlobSource(args.container, args.prefix)
+    if args.source == "s3":
+        try:
+            return S3Source(bucket=args.bucket)
+        except ValueError as exc:
+            sys.exit(str(exc))
+    sys.exit(f"Unsupported source: {args.source}")
+
+
 def main():
+    _load_env()
     ap = argparse.ArgumentParser()
-    ap.add_argument("--source", choices=["local", "azure"], default="local")
+    ap.add_argument("--source", choices=["local", "azure", "s3"], default="local")
     ap.add_argument("--folder", default="resumes", help="local folder (source=local)")
     ap.add_argument("--container", help="Azure container (source=azure)")
+    ap.add_argument("--bucket", default=None, help="AWS S3 bucket (source=s3; defaults to S3_BUCKET env var)")
     ap.add_argument("--prefix", default="", help="Azure blob prefix (source=azure)")
     ap.add_argument("--out", default="candidates.csv")
+    ap.add_argument("--no-csv", action="store_true", help="Do not write local CSV or .done.json files; store in database only")
     ap.add_argument("--db", default="candidates.db", help="SQLite database path for parsed candidates")
+    ap.add_argument("--db-url", default=None, help="PostgreSQL/SQLAlchemy URL (overrides --db; defaults to DATABASE_URL or PG* env vars)")
+    ap.add_argument("--table", default=None, help="Target database table name (defaults to DB_TABLE env var or 'candidates')")
     ap.add_argument("--workers", type=int, default=8, help="resumes processed at the same time")
     ap.add_argument("--watch", action="store_true", help="keep running and pick up new resumes")
     ap.add_argument("--interval", type=int, default=60, help="seconds between checks in --watch mode")
@@ -295,23 +293,27 @@ def main():
         LLM_MODEL = a.ollama_model
         print(f"Using local Ollama model {LLM_MODEL}; contact details will be redacted before each request.")
 
-    src = LocalSource(a.folder) if a.source == "local" else AzureBlobSource(a.container, a.prefix)
-    done_path = a.out + ".done.json"
-    if os.path.exists(a.out):  # Windows may prevent writes while another program has the file open
-        try:
-            open(a.out, "a").close()
-        except PermissionError:
-            sys.exit(f"\nCannot write {a.out}: it is open in another program.\n"
-                     f"Close it there, then run this command again.")
-    if a.force and os.path.exists(a.out):
-        os.remove(a.out)
-    done = set() if a.force else load_done(done_path)
+    src = _build_source(a)
+    out_path = None if a.no_csv else a.out
+    done_path = None if a.no_csv else (a.out + ".done.json")
+    if out_path:
+        if os.path.exists(out_path):  # Windows may prevent writes while another program has the file open
+            try:
+                open(out_path, "a").close()
+            except PermissionError:
+                sys.exit(f"\nCannot write {out_path}: it is open in another program.\n"
+                         f"Close it there, then run this command again.")
+        if a.force and os.path.exists(out_path):
+            os.remove(out_path)
+    done = set() if (a.force or not done_path) else load_done(done_path)
 
     workers = 1 if LLM_FIELDS else a.workers  # keep local Ollama inference sequential
-    run_once(src, a.out, workers, done, done_path, a.db)
+    processed = run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
+    if processed == 0 and not a.watch:
+        print("No new resumes found to process.")
     while a.watch:
         time.sleep(a.interval)
-        run_once(src, a.out, workers, done, done_path, a.db)
+        run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
 
 
 if __name__ == "__main__":

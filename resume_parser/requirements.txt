@@ -1,2 +1,8 @@
+boto3
+python-dotenv
+pypdf
+python-docx
+SQLAlchemy
+psycopg2-binary
 textract
 azure-storage-blob   # only for --source azure

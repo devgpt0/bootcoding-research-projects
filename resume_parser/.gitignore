@@ -1,6 +1,8 @@
+.env
 .venv/
 resumes/
 debug_text/
 candidates.*
+parsed_resumes.*
 *.done.json
 __pycache__/

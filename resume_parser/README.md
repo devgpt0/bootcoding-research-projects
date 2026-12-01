@@ -74,7 +74,26 @@ python run_batch.py --source local --folder resumes --out candidates_qwen.csv --
 ```
 Enter comma-separated database column names at the prompt (or `all`). Qwen fills selected blank fields only and preserves existing values. For the `role` field, Qwen is instructed to return a specific job title or designation rather than a summary. Email and phone columns are protected and email/phone text is redacted before the local Ollama request. Use `--ollama-model MODEL` or `OLLAMA_MODEL` to choose another installed local model. Ollama must be running at `http://localhost:11434` (override with `OLLAMA_BASE_URL`).
 
-You can inspect the database with a SQLite viewer such as DB Browser for SQLite. The table is named `candidates` and includes the extracted fields plus `updated_at`.
+You can inspect the database with a SQLite viewer such as DB Browser for SQLite, or connect to a **PostgreSQL** server on `localhost` in **DBeaver 26.3.0**. The table is named `candidates` and includes the extracted fields plus `updated_at`.
+
+### Connecting to PostgreSQL (DBeaver on localhost or AWS RDS)
+1. Set `PGHOST`, `PGPORT=5432`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, and optional `PGSSLMODE=require` / `DB_TABLE=parsed_resumes` in `resume_parser/.env` (or pass `--db-url` / `--table`).
+2. Run `run_batch.py` directly into PostgreSQL without writing local CSV files using `--no-csv`:
+```
+.\.venv\Scripts\python.exe run_batch.py --source s3 --no-csv
+```
+3. In **DBeaver 26.3.0**, connect to **PostgreSQL** with the same host, port `5432`, database, username, and password, and refresh your table under `Databases -> <your_db> -> Schemas -> public -> Tables`.
+
+Production - resumes in AWS S3:
+1. Fill in `resume_parser/.env` (see `resume_parser/.env.example`) with `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`, and `S3_BUCKET`.
+2. Run using the virtual environment:
+```
+.\.venv\Scripts\python.exe run_batch.py --source s3 --out candidates.csv
+```
+You can also override `.env` via CLI flags:
+```
+.\.venv\Scripts\python.exe run_batch.py --source s3 --bucket my-bucket --out candidates.csv
+```
 
 Production - resumes in Azure Blob Storage:
 ```
@@ -101,7 +120,7 @@ or anywhere else are ignored. If no Education heading exists, the education colu
 "Education heading not found" instead of guessing. Add more heading names in `SECTION_ALIASES["education"]` in `src/skills.py`.
 
 ## Text extraction now uses the Python `textract` library (no AWS Textract)
-`src/text_reader.py` reads PDF, DOCX, DOC, RTF, ODT and images locally with the `textract` package; scanned PDFs are retried with OCR.
+`src/text_reader.py` reads PDF, DOCX, DOC, RTF, ODT and images locally with the `textract` package (with pure-Python fallbacks using `pypdf` and `python-docx` when `textract` is not installed); scanned PDFs are retried with OCR.
 No cloud account is needed for reading, and DOCX now works.
 
 Install:
