@@ -1,0 +1,173 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NestJS Voice Agent Test</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui, sans-serif; }
+    body { max-width: 760px; margin: 3rem auto; padding: 0 1rem; }
+    h1 { margin-bottom: .25rem; }
+    .muted { opacity: .75; }
+    label { display: block; margin: 1rem 0 .35rem; font-weight: 600; }
+    input { width: 100%; box-sizing: border-box; padding: .7rem; border-radius: .45rem; border: 1px solid #888; }
+    button { margin: 1rem .5rem 0 0; padding: .7rem 1.1rem; cursor: pointer; }
+    #status { font-weight: 700; }
+    #error { color: #d44; white-space: pre-wrap; }
+    #transcript { min-height: 9rem; padding: .8rem; border: 1px solid #888; border-radius: .45rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style>
+  <script src="http://localhost:3000/socket.io/socket.io.js"></script>
+</head>
+<body>
+  <h1>Voice Agent Test</h1>
+  <p class="muted">Browser audio streams through NestJS to Gemini Live. Speak English, Hindi, or Marathi; the agent follows your language.</p>
+  <label for="server">NestJS server URL</label>
+  <input id="server" value="http://localhost:3000" autocomplete="url">
+  <label for="role">Candidate job role (optional)</label>
+  <input id="role" placeholder="e.g. electrician, warehouse associate">
+  <button id="start">Start conversation</button><button id="stop" disabled>Stop conversation</button>
+  <p>Status: <span id="status">Stopped</span></p>
+  <p id="error" role="alert"></p>
+  <h2>Live transcript</h2>
+  <div id="transcript" aria-live="polite"></div>
+  <script>
+    (() => {
+      const startButton = document.querySelector('#start');
+      const stopButton = document.querySelector('#stop');
+      const status = document.querySelector('#status');
+      const errorBox = document.querySelector('#error');
+      const transcript = document.querySelector('#transcript');
+      let socket, stream, audioContext, source, worklet, muteGain, nextPlayAt = 0, playbackSources = new Set();
+      let active = false;
+
+      const setStatus = (value) => { status.textContent = value; };
+      const showError = (message) => { errorBox.textContent = message; };
+      const addTranscript = (speaker, text) => {
+        transcript.textContent += `${speaker === 'candidate' ? 'You' : 'Agent'}: ${text}\n`;
+        transcript.scrollTop = transcript.scrollHeight;
+      };
+      const clearPlayback = () => {
+        for (const node of playbackSources) { try { node.stop(); } catch {} }
+        playbackSources.clear();
+        nextPlayAt = audioContext ? audioContext.currentTime : 0;
+      };
+
+      async function playPcm(base64, mimeType) {
+        const rateMatch = /rate=(\d+)/i.exec(mimeType || '');
+        const rate = rateMatch ? Number(rateMatch[1]) : 24000;
+        const raw = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+        if (raw.byteLength < 2 || raw.byteLength % 2) throw new Error('Agent audio was not valid 16-bit PCM.');
+        const view = new DataView(raw.buffer);
+        const samples = new Float32Array(raw.byteLength / 2);
+        for (let i = 0; i < samples.length; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+        const buffer = audioContext.createBuffer(1, samples.length, rate);
+        buffer.copyToChannel(samples, 0);
+        const node = audioContext.createBufferSource();
+        node.buffer = buffer;
+        node.connect(audioContext.destination);
+        const when = Math.max(audioContext.currentTime + 0.025, nextPlayAt);
+        nextPlayAt = when + buffer.duration;
+        playbackSources.add(node);
+        node.onended = () => playbackSources.delete(node);
+        node.start(when);
+      }
+
+      async function start() {
+        showError('');
+        startButton.disabled = true;
+        try {
+          if (!window.io) throw new Error('Could not load Socket.IO client. Start NestJS and reload this page.');
+          if (!navigator.mediaDevices?.getUserMedia) throw new Error('Microphone access requires localhost or HTTPS. Serve this page from http://localhost.');
+          stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+          audioContext = new AudioContext();
+          await audioContext.resume();
+          socket = io(`${document.querySelector('#server').value.trim()}/voice-agent`, { autoConnect: false, transports: ['websocket', 'polling'] });
+          socket.on('connect_error', (error) => showError(`Connection error: ${error.message}`));
+          socket.on('voice:error', ({ message }) => { showError(message || 'Voice service error.'); setStatus('Error'); cleanup(true); });
+          socket.on('voice:started', async () => {
+            active = true;
+            stopButton.disabled = false;
+            setStatus('Listening');
+            await startCapture();
+          });
+          socket.on('voice:state', ({ state }) => {
+            if (state === 'interrupted') { clearPlayback(); setStatus('Listening'); }
+            else setStatus(state === 'speaking' ? 'Agent speaking' : 'Listening');
+          });
+          socket.on('voice:transcript', ({ speaker, text }) => addTranscript(speaker, text));
+          socket.on('voice:audio-response', ({ mimeType, data }) => playPcm(data, mimeType).catch((error) => showError(error.message)));
+          socket.on('voice:stopped', () => cleanup(false));
+          socket.once('connect', () => socket.emit('voice:start', { role: document.querySelector('#role').value.trim() }));
+          socket.connect();
+          setStatus('Connecting…');
+        } catch (error) {
+          showError(error.message || 'Could not start microphone.');
+          await cleanup(true);
+        }
+      }
+
+      async function startCapture() {
+        const workletSource = `
+          class Pcm16Worklet extends AudioWorkletProcessor {
+            constructor() { super(); this.step = sampleRate / 16000; this.next = 0; this.batch = []; }
+            process(inputs) {
+              const channel = inputs[0] && inputs[0][0];
+              if (!channel) return true;
+              while (this.next + 1 < channel.length) {
+                const left = Math.floor(this.next);
+                const fraction = this.next - left;
+                const value = channel[left] * (1 - fraction) + channel[left + 1] * fraction;
+                const sample = Math.max(-1, Math.min(1, value));
+                this.batch.push(sample < 0 ? sample * 32768 : sample * 32767);
+                this.next += this.step;
+              }
+              this.next -= channel.length;
+              if (this.batch.length >= 1024) {
+                const pcm = new Int16Array(this.batch.splice(0, 1024));
+                this.port.postMessage(pcm.buffer, [pcm.buffer]);
+              }
+              return true;
+            }
+          }
+          registerProcessor('pcm16-worklet', Pcm16Worklet);
+        `;
+        const url = URL.createObjectURL(new Blob([workletSource], { type: 'text/javascript' }));
+        try { await audioContext.audioWorklet.addModule(url); } finally { URL.revokeObjectURL(url); }
+        source = audioContext.createMediaStreamSource(stream);
+        worklet = new AudioWorkletNode(audioContext, 'pcm16-worklet', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
+        muteGain = audioContext.createGain();
+        muteGain.gain.value = 0;
+        worklet.port.onmessage = ({ data }) => {
+          if (!active || !socket?.connected) return;
+          const bytes = new Uint8Array(data);
+          let binary = '';
+          for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+          socket.emit('voice:audio', { audio: btoa(binary) });
+        };
+        source.connect(worklet);
+        worklet.connect(muteGain);
+        muteGain.connect(audioContext.destination);
+      }
+
+      async function cleanup(stopRemote) {
+        active = false;
+        if (stopRemote && socket?.connected) socket.emit('voice:stop');
+        try { source?.disconnect(); } catch {}
+        try { worklet?.disconnect(); } catch {}
+        try { muteGain?.disconnect(); } catch {}
+        stream?.getTracks().forEach((track) => track.stop());
+        if (audioContext && audioContext.state !== 'closed') await audioContext.close();
+        socket?.disconnect();
+        socket = stream = audioContext = source = worklet = muteGain = undefined;
+        playbackSources.clear();
+        startButton.disabled = false;
+        stopButton.disabled = true;
+        setStatus('Stopped');
+      }
+
+      startButton.addEventListener('click', start);
+      stopButton.addEventListener('click', () => cleanup(true));
+    })();
+  </script>
+</body>
+</html>
