@@ -1,4 +1,6 @@
+# Python backend retained from earlier prototype; the active backend is backend/nestjs.
 .env
+*.env.local
 .venv/
 __pycache__/
 **/__pycache__/
@@ -6,3 +8,9 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+node_modules/
+.next/
+frontend/whatsapp-web/.next/
+frontend/whatsapp-web/node_modules/
+frontend/whatsapp-web/out/
+backend/nestjs/dist/
