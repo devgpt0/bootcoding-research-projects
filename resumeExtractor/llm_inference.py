@@ -123,6 +123,44 @@ def _response_sources(response) -> set[str]:
     return sources
 
 
+def _response_search_queries(response) -> list[str]:
+    """Return search queries actually issued by the Responses web-search tool."""
+    queries: list[str] = []
+    try:
+        output = response.model_dump().get("output", [])
+    except Exception:
+        output = []
+    for item in output:
+        if item.get("type") != "web_search_call":
+            continue
+        action = item.get("action", {})
+        if action.get("query"):
+            queries.append(str(action["query"]))
+        queries.extend(str(value) for value in action.get("queries", []) if value)
+    return list(dict.fromkeys(queries))
+
+
+def _profile_search_hints(record: dict[str, str], name: str) -> list[str]:
+    """Build exact-name and distinctive-résumé queries for LinkedIn/GitHub."""
+    hints = [f'site:linkedin.com/in "{name}"', f'site:github.com "{name}"']
+    seen = {hint.lower() for hint in hints}
+    for field in ("projects", "education_details", "experience_details", "technical_skills", "certifications", "achievements"):
+        raw = EMAIL_RE.sub("", str(record.get(field, "") or ""))
+        raw = PHONE_RE.sub("", raw)
+        for part in re.split(r"[;|\n]+", raw):
+            term = _clean(part).strip(" \t\"'.,:;-")[:90]
+            if len(term) < 5:
+                continue
+            for domain in ("linkedin.com/in", "github.com"):
+                hint = f'site:{domain} "{name}" "{term}"'
+                if hint.lower() not in seen:
+                    hints.append(hint)
+                    seen.add(hint.lower())
+                    if len(hints) >= 10:
+                        return hints
+    return hints
+
+
 def find_missing_social_profiles(
     record: dict[str, str], model: str = DEFAULT_MODEL, fields: Iterable[str] | None = None
 ) -> dict[str, object]:
@@ -133,6 +171,7 @@ def find_missing_social_profiles(
         "linkedin": _clean(str(record.get("linkedin", ""))),
         "github": _clean(str(record.get("github", ""))),
         "sources": [],
+        "search_queries": [],
         "match_summary": "",
         "match_evidence": [],
     }
@@ -144,7 +183,11 @@ def find_missing_social_profiles(
 
     # Use every extracted resume field except the filename/path and direct contact
     # fields. Also redact embedded phone numbers or emails in any other field.
-    evidence: dict[str, object] = {"candidate_name": name[:160], "search_for": sorted(missing)}
+    evidence: dict[str, object] = {
+        "candidate_name": name[:160],
+        "search_for": sorted(missing),
+        "targeted_search_queries": _profile_search_hints(record, name[:160]),
+    }
     excluded = {"file", "name", "mobile", "email", "role_inference_status", "role_inference_error"}
     for field, value in record.items():
         if field in excluded or value is None:
@@ -157,12 +200,17 @@ def find_missing_social_profiles(
         response = _client().responses.create(
             model=model,
             instructions=(
-                "Use web search and all supplied resume information to identify the exact candidate's public "
-                "LinkedIn and GitHub profiles. Use distinctive education, work history, skills, projects, "
-                "certifications, achievements, location, and existing public profile links to distinguish "
-                "namesakes. Do not guess or construct URLs. Summarize what you learned about the person and "
-                "list specific resume facts supported by sources. Do not return email addresses, phone numbers, "
-                "or other direct contact details. Return empty profile strings and confidence 0 when uncertain."
+                "Use web search and all supplied resume information to find the exact candidate's public LinkedIn "
+                "and GitHub profiles. Follow targeted_search_queries: run the exact-name LinkedIn and GitHub "
+                "searches first, then search distinctive project, school, employer, role, certification, or skill "
+                "phrases on the relevant profile domains. If needed, try reasonable name spelling variants while "
+                "keeping distinctive resume terms. Open promising results and compare the profile itself and other "
+                "public pages against the resume. A same-name result alone is not a match: require the exact name "
+                "plus at least two distinct career or education details that agree. Do not guess, construct, or "
+                "infer a profile URL from a username. Return a profile only when a public source directly shows "
+                "that URL and identity is corroborated. Summarize what you found and list the specific matching "
+                "resume facts. Never return phone numbers or email addresses. Use an empty profile string and "
+                "confidence 0 when evidence is incomplete or conflicting."
             ),
             input=json.dumps(evidence, ensure_ascii=False),
             tools=[{"type": "web_search"}],
@@ -179,16 +227,21 @@ def find_missing_social_profiles(
         )
         answer = _parse_json(response.output_text)
         sources = _response_sources(response)
+        facts = answer.get("match_evidence", [])
+        if isinstance(facts, str):
+            facts = [facts]
+        facts = [_clean(str(item))[:400] for item in facts if _clean(str(item))][:8]
         for field in missing:
             url = _canonical_profile_url(answer.get(field), field)
             confidence = float(answer.get(f"{field}_confidence", 0) or 0)
-            # Only save a profile URL if it appears in the API's actual search sources.
-            if url and url in {_canonical_profile_url(source, field) for source in sources} and confidence >= 0.85:
+            # Require a direct search source, high confidence, and multiple match facts.
+            if (url and url in {_canonical_profile_url(source, field) for source in sources}
+                    and confidence >= 0.85 and len(facts) >= 2):
                 result[field] = url
         result["sources"] = sorted(sources)
+        result["search_queries"] = _response_search_queries(response)
         result["match_summary"] = _clean(str(answer.get("match_summary", "")))[:1000]
-        facts = answer.get("match_evidence", [])
-        result["match_evidence"] = [_clean(str(item))[:400] for item in facts[:8] if _clean(str(item))]
+        result["match_evidence"] = facts
         return result
     except Exception as exc:
         raise RuntimeError(f"OpenAI profile search failed: {exc}") from exc
@@ -209,7 +262,7 @@ def find_missing_social_profiles_with_retry(
             if any(marker in message for marker in ("per day", "daily", "quota")):
                 raise
             time.sleep(min(5 * (attempt + 1), 15))
-    return {"linkedin": "", "github": "", "sources": [], "match_summary": "", "match_evidence": []}
+    return {"linkedin": "", "github": "", "sources": [], "search_queries": [], "match_summary": "", "match_evidence": []}
 
 
 def infer_role_with_retry(

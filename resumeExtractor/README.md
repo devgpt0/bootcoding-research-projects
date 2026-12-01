@@ -90,9 +90,12 @@ When GPT infers a missing role, it receives only `technical_skills` and project
 titles. When `--search-profiles` is enabled, GPT receives the extracted resume
 fields to help distinguish people with similar names, except the source file
 path, phone number, and email address. Embedded phone numbers and email addresses
-are also removed. Profile URLs are saved only when they are valid LinkedIn or
-GitHub profile URLs, included in the API's actual web-search sources, and have a
-confidence score of at least `0.85`. Uncertain matches remain blank.
+are also removed. GPT starts with exact-name searches on LinkedIn and GitHub,
+then tries domain-limited searches using distinctive résumé terms such as
+projects, education, and work history. It must match the exact name and at least
+two career or education details. A profile URL is saved only if it is a valid
+LinkedIn or GitHub profile URL, appears in the API's actual web-search sources,
+and has a confidence score of at least `0.85`. Uncertain matches remain blank.
 
 The parser extracts text and applies patterns and section headings; resume
 layouts vary, so check database results against the source resumes. Supported
