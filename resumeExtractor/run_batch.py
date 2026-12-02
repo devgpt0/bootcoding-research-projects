@@ -234,7 +234,8 @@ def _looks_like_resume(parsed):
 def process_one(src, name):
     try:
         data = src.read(name)
-        text = file_to_text(name, data)
+        # PostgreSQL text columns reject NUL characters sometimes present in extracted PDF text.
+        text = file_to_text(name, data).replace("\x00", "")
         normalized_text = " ".join(text.casefold().split())
         content_hash = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
         if DUMP_DIR:

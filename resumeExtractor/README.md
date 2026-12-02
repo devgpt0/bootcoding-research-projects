@@ -6,6 +6,11 @@
 It uses the original batch parser, reader, storage, enrichment, and database
 modules in `src/`. A local sample can be written with:
 
+The candidate table enforces one non-empty email per candidate, ignoring case
+and surrounding whitespace. Rows with an email already present are skipped.
+On startup, existing duplicate-email records are reduced to the most recently
+updated row (ties are resolved by source file name).
+
 ```bash
 python run_batch.py --source local --folder demo_resumes --no-csv --db run_batchresume.db
 ```
@@ -46,6 +51,11 @@ to a SQLite database.
 
 - `resume_extractor.py` handles file extraction, rule-based parsing, S3 downloads,
   and database writes.
+
+The PostgreSQL candidate table enforces a unique, non-empty email address after
+trimming whitespace and ignoring case. Rows with an email already in the table
+are skipped. On startup, if older rows contain duplicate emails, the most
+recently updated row is retained (ties are resolved by source file name).
 - `llm_inference.py` contains all GPT integration: prompts, OpenAI API calls,
   optional web search, retries, and response parsing. The extractor calls this
   module when LLM features are enabled.

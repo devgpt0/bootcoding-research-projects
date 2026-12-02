@@ -7,6 +7,19 @@ from urllib.parse import quote_plus
 TABLE_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
+def _strip_nul(value):
+    """Remove NUL characters recursively before values reach PostgreSQL text fields."""
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, list):
+        return [_strip_nul(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_nul(item) for item in value)
+    if isinstance(value, dict):
+        return {_strip_nul(key): _strip_nul(item) for key, item in value.items()}
+    return value
+
+
 def validate_table_name(table_name):
     name = (table_name or "candidates").strip()
     if not TABLE_NAME_RE.fullmatch(name):
@@ -46,29 +59,14 @@ def resolve_database_url(db_url=None):
     return f"postgresql+psycopg2://{auth}{host}:{port}/{quote_plus(dbname)}{query}"
 
 
-def _row_quality(row, columns):
-    values = [str(row.get(column) or "").strip() for column in columns
-              if column not in {"file", "content_hash", "email"}]
-    return (sum(bool(value) for value in values), sum(min(len(value), 200) for value in values))
-
-
 def _dedupe_sqlite_emails(db, table, columns):
-    groups = db.execute(
-        f'SELECT lower(trim("email")) FROM "{table}" '
-        f"WHERE trim(coalesce(\"email\", '')) <> '' "
-        f'GROUP BY lower(trim("email")) HAVING count(*) > 1'
-    ).fetchall()
-    selected = ", ".join(f'"{column}"' for column in columns)
-    for (email,) in groups:
-        records = db.execute(
-            f'SELECT {selected} FROM "{table}" WHERE lower(trim("email")) = ?', (email,)
-        ).fetchall()
-        rows = [dict(zip(columns, record)) for record in records]
-        winner = max(rows, key=lambda row: (_row_quality(row, columns), row["file"]))
-        db.executemany(
-            f'DELETE FROM "{table}" WHERE "file" = ?',
-            [(row["file"],) for row in rows if row["file"] != winner["file"]],
-        )
+    db.execute(
+        f'DELETE FROM "{table}" WHERE rowid IN ('
+        'SELECT rowid FROM (SELECT rowid, ROW_NUMBER() OVER '
+        '(PARTITION BY lower(trim("email")) ORDER BY "updated_at" DESC, "file" ASC) AS rn '
+        f'FROM "{table}" WHERE trim(coalesce("email", \'\')) <> \'\') '
+        'WHERE rn > 1)'
+    )
 
 
 def ensure_sqlite_database(db, columns, table_name="candidates"):
@@ -121,6 +119,7 @@ def ensure_sqlite_database(db, columns, table_name="candidates"):
 
 
 def save_sqlite_candidate(db, columns, row, table_name="candidates"):
+    row = _strip_nul(row)
     table = validate_table_name(table_name)
     content_hash = row.get("content_hash")
     if content_hash:
@@ -131,19 +130,13 @@ def save_sqlite_candidate(db, columns, row, table_name="candidates"):
         if duplicate:
             return False
     email = str(row.get("email") or "").strip().casefold()
-    replaced_email = False
     if email:
-        selected = ", ".join(f'"{column}"' for column in columns)
         existing = db.execute(
-            f'SELECT {selected} FROM "{table}" WHERE lower(trim("email")) = ? LIMIT 1',
-            (email,),
+            f'SELECT "file" FROM "{table}" WHERE lower(trim("email")) = ? AND "file" <> ? LIMIT 1',
+            (email, row.get("file", "")),
         ).fetchone()
-        if existing and existing[columns.index("file")] != row.get("file"):
-            previous = dict(zip(columns, existing))
-            if _row_quality(row, columns) <= _row_quality(previous, columns):
-                return False
-            db.execute(f'DELETE FROM "{table}" WHERE "file" = ?', (previous["file"],))
-            replaced_email = True
+        if existing:
+            return False
     names = ", ".join(f'"{column}"' for column in columns)
     placeholders = ", ".join("?" for _ in columns)
     updates = ", ".join(
@@ -154,7 +147,7 @@ def save_sqlite_candidate(db, columns, row, table_name="candidates"):
         f'ON CONFLICT("file") DO UPDATE SET {updates}, "updated_at" = CURRENT_TIMESTAMP',
         [row.get(column, "") for column in columns],
     )
-    return not replaced_email
+    return True
 
 
 class SQLiteCandidateStore:
@@ -232,11 +225,24 @@ class SQLAlchemyCandidateStore:
             f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_content_hash_uq" '
             f'ON "{table}" ("content_hash") WHERE "content_hash" IS NOT NULL AND "content_hash" <> \'\''
         ))
+        self.conn.execute(text(
+            f'DELETE FROM "{table}" AS candidate USING ('
+            f'SELECT "file", ROW_NUMBER() OVER (PARTITION BY lower(btrim("email")) '
+            f'ORDER BY "updated_at" DESC, "file" ASC) AS rn FROM "{table}" '
+            'WHERE "email" IS NOT NULL AND btrim("email") <> \'\') AS duplicate '
+            'WHERE candidate."file" = duplicate."file" AND duplicate.rn > 1'
+        ))
+        self.conn.execute(text(
+            f'CREATE UNIQUE INDEX IF NOT EXISTS "{table[:40]}_email_uq" '
+            f'ON "{table}" (lower(btrim("email"))) '
+            'WHERE "email" IS NOT NULL AND btrim("email") <> \'\''
+        ))
         self.conn.commit()
 
     def save(self, row):
         from sqlalchemy import text
 
+        row = _strip_nul(row)
         table = self.table_name
         content_hash = row.get("content_hash")
         existing_key = self.conn.execute(
@@ -245,6 +251,15 @@ class SQLAlchemyCandidateStore:
         ).first() if content_hash else None
         if existing_key:
             return False
+        email = str(row.get("email") or "").strip()
+        if email:
+            existing_email = self.conn.execute(
+                text(f'SELECT 1 FROM "{table}" WHERE lower(btrim("email")) = lower(btrim(:email)) '
+                     'AND "file" <> :file LIMIT 1'),
+                {"email": email, "file": row.get("file", "")},
+            ).first()
+            if existing_email:
+                return False
         names = ", ".join(f'"{column}"' for column in self.columns)
         params = {f"p_{i}": self._coerce_value(column, row.get(column, "")) for i, column in enumerate(self.columns)}
         placeholders = ", ".join(f":p_{i}" for i in range(len(self.columns)))
@@ -261,12 +276,20 @@ class SQLAlchemyCandidateStore:
         ).first()
         if existing_file:
             self.conn.execute(update_stmt, params)
+            saved = True
         else:
-            self.conn.execute(
+            result = self.conn.execute(
                 text(f'INSERT INTO "{table}" ({names}) VALUES ({placeholders}) ON CONFLICT DO NOTHING'),
                 params,
             )
+            saved = result.rowcount > 0
         self.conn.commit()
+        return saved
+
+    def commit(self):
+        """Commit a batch chunk on PostgreSQL when the runner requests it."""
+        if self.conn is not None:
+            self.conn.commit()
 
     def existing_files(self):
         from sqlalchemy import text
@@ -275,6 +298,7 @@ class SQLAlchemyCandidateStore:
 
     @staticmethod
     def _coerce_value(column, value):
+        value = _strip_nul(value)
         if column == "experience_years":
             if value is None or (isinstance(value, str) and not value.strip()):
                 return None
