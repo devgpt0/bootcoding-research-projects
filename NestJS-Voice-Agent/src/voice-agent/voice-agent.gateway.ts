@@ -1,8 +1,17 @@
 ﻿import { Logger } from '@nestjs/common';
-import { ConnectedSocket, MessageBody, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
+import {
+  ConnectedSocket,
+  MessageBody,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
+} from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
-import { GeminiLiveService } from '../ai/gemini-live.service';
+import { GeminiLiveService, type LiveVoiceLanguage } from '../ai/gemini-live.service';
 import { VoiceAudioDto, VoiceStartDto } from './dto/voice-session.dto';
+
+const ALLOWED_LANGUAGES: LiveVoiceLanguage[] = ['en', 'hi', 'mr'];
+const DEFAULT_QUESTION = 'You find a damaged item while picking an order. What will you do?';
 
 @WebSocketGateway({
   namespace: '/voice-agent',
@@ -39,18 +48,37 @@ export class VoiceAgentGateway {
   @SubscribeMessage('voice:start')
   async start(@ConnectedSocket() client: Socket, @MessageBody() body: unknown = {}): Promise<void> {
     try {
-      const roleValue = (body && typeof body === 'object' && 'role' in body) ? (body as VoiceStartDto).role : undefined;
-      if (roleValue !== undefined && (typeof roleValue !== 'string' || roleValue.length > 120)) {
-        throw new Error('Role must be a text value of at most 120 characters.');
+      if (!body || typeof body !== 'object') throw new Error('Voice session settings are required.');
+      const request = body as VoiceStartDto;
+      const roleValue = request.role ?? 'Picker & Packer';
+      const language = request.language ?? 'en';
+      const question = request.question ?? DEFAULT_QUESTION;
+      if (typeof roleValue !== 'string' || roleValue.length > 120) {
+        throw new Error('Role must be text of at most 120 characters.');
       }
-      const sessionId = await this.live.start(client.id, roleValue?.trim() || 'role not specified', {
+      if (!ALLOWED_LANGUAGES.includes(language as LiveVoiceLanguage)) {
+        throw new Error('Live voice supports English, Hindi, and Marathi.');
+      }
+      if (typeof question !== 'string' || question.trim().length < 2 || question.length > 400) {
+        throw new Error('The assessment question must be text of at most 400 characters.');
+      }
+
+      const sessionId = await this.live.start(client.id, {
+        role: roleValue.trim() || 'Picker & Packer',
+        language: language as LiveVoiceLanguage,
+        question: question.trim(),
+      }, {
         onAudio: (mimeType, data) => client.emit('voice:audio-response', { mimeType, data }),
         onTranscript: (speaker, text) => client.emit('voice:transcript', { speaker, text }),
         onState: (state) => client.emit('voice:state', { state }),
         onClosed: () => client.emit('voice:stopped', { reason: 'session-closed' }),
         onError: (message) => client.emit('voice:error', { message }),
       });
-      client.emit('voice:started', { sessionId, input: { mimeType: 'audio/pcm;rate=16000', encoding: 'signed 16-bit little-endian mono PCM' }, output: { mimeType: 'audio/pcm;rate=24000', encoding: 'signed 16-bit little-endian mono PCM' } });
+      client.emit('voice:started', {
+        sessionId,
+        input: { mimeType: 'audio/pcm;rate=16000', encoding: 'signed 16-bit little-endian mono PCM' },
+        output: { mimeType: 'audio/pcm;rate=24000', encoding: 'signed 16-bit little-endian mono PCM' },
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not start the voice conversation.';
       client.emit('voice:error', { message });

@@ -28,6 +28,14 @@ export interface GeminiLiveEvents {
   onError(message: string): void;
 }
 
+export type LiveVoiceLanguage = 'en' | 'hi' | 'mr';
+
+export interface LiveSessionContext {
+  role: string;
+  language: LiveVoiceLanguage;
+  question: string;
+}
+
 interface ActiveLiveSession {
   session: Session;
   events: GeminiLiveEvents;
@@ -62,7 +70,7 @@ export class GeminiLiveService {
 
   async start(
     clientId: string,
-    role: string,
+    context: LiveSessionContext,
     events: GeminiLiveEvents,
   ): Promise<string | undefined> {
     if (this.sessions.has(clientId) || this.pending.has(clientId)) {
@@ -102,7 +110,7 @@ export class GeminiLiveService {
         model,
         config: {
           abortSignal: pending.abortController.signal,
-          systemInstruction: this.prompts.buildLive(role),
+          systemInstruction: this.prompts.buildLive(context),
           inputAudioTranscription: {},
           outputAudioTranscription: {},
           responseModalities: [Modality.AUDIO],
@@ -118,17 +126,8 @@ export class GeminiLiveService {
           onmessage: (message: LiveServerMessage) =>
             this.handleMessage(message, events),
 
-          // Log the actual Gemini transport error for diagnosis.
-          onerror: (error: unknown) => {
-            const errorDetails =
-              error instanceof Error
-                ? `${error.name}: ${error.message}\n${error.stack ?? ''}`
-                : this.safeStringify(error);
-
-            this.logger.error(
-              `Gemini Live transport error for client ${clientId}: ${errorDetails}`,
-            );
-
+          onerror: () => {
+            this.logger.warn(`Gemini Live transport error for client ${clientId}`);
             events.onError(
               'The voice service encountered a connection error. Please restart the conversation.',
             );
@@ -166,20 +165,6 @@ export class GeminiLiveService {
 
       this.sessions.set(clientId, active);
 
-      session.sendClientContent({
-        turns: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text: "Begin the interview now. Briefly introduce yourself and ask the first availability question in the candidate's preferred language.",
-              },
-            ],
-          },
-        ],
-        turnComplete: true,
-      });
-
       return active.serverSessionId;
     } catch (error) {
       if (active && this.sessions.get(clientId) === active) {
@@ -193,14 +178,7 @@ export class GeminiLiveService {
         );
       }
 
-      const errorDetails =
-        error instanceof Error
-          ? `${error.name}: ${error.message}\n${error.stack ?? ''}`
-          : this.safeStringify(error);
-
-      this.logger.error(
-        `Unable to start Gemini Live session for client ${clientId}: ${errorDetails}`,
-      );
+      this.logger.warn(`Unable to start Gemini Live session for client ${clientId}`);
 
       throw new ServiceUnavailableException(
         'Could not start Gemini Live. Check the server-side API key and Live model configuration.',
@@ -250,13 +228,8 @@ export class GeminiLiveService {
           mimeType: 'audio/pcm;rate=16000',
         },
       });
-    } catch (error) {
-      this.logger.error(
-        `Could not forward audio for client ${clientId}: ${
-          error instanceof Error ? error.message : this.safeStringify(error)
-        }`,
-      );
-
+    } catch {
+      this.logger.warn(`Could not forward audio for client ${clientId}`);
       throw new Error(
         'Could not forward audio to the voice service.',
       );
@@ -330,24 +303,6 @@ export class GeminiLiveService {
       events.onError(
         'The voice service will end this session soon. Stop and restart to continue.',
       );
-    }
-  }
-
-  private safeStringify(value: unknown): string {
-    try {
-      return JSON.stringify(value, (_key, item) => {
-        if (item instanceof Error) {
-          return {
-            name: item.name,
-            message: item.message,
-            stack: item.stack,
-          };
-        }
-
-        return item;
-      });
-    } catch {
-      return String(value);
     }
   }
 }

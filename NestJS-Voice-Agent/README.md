@@ -1,115 +1,71 @@
-﻿# NestJS AI Voice Interview Agent
+﻿# NestJS AI Voice Assessment Agent
 
-A multilingual AI voice interview agent built with **NestJS, Socket.IO, and Google Gemini Live API**.
+A multilingual real-time voice response service built with **NestJS, Socket.IO, and Google Gemini Live API**. It connects to the Picker & Packer prototype's final damaged-item assessment question; it does not replace the prototype's scripted assessment or scoring.
 
-The agent conducts real-time voice interviews and supports English, Hindi, and Marathi.
-
-## Tech Stack
+## Tech stack
 
 - NestJS + TypeScript
 - Google Gemini Live API
 - Socket.IO
 - Web Audio API
-- Python HTTP Server (browser tester)
 
-## Prerequisites
+## Requirements
 
 - Node.js 22+
 - npm 10+
-- Python 3+
 - Gemini API key with Live API access
 
-## 1. Clone and Install
+## Install and configure
 
 ```bash
-git clone <YOUR_REPOSITORY_URL>
-cd NestJS-Voice-Agent
+cd /c/bootcoding-research-projects/NestJS-Voice-Agent
 npm install
+[ -f .env ] || cp .env.example .env
 ```
 
-## 2. Configure Environment
+Set `AI_API_KEY` in `.env`. Keep it on the backend and never put it in frontend environment variables. `GEMINI_LIVE_MODEL` defaults to `gemini-3.8-live`; `VOICE_AGENT_CORS_ORIGIN` should list the trusted frontend origin(s).
 
-Create your `.env` file:
+## Run both projects locally
+
+In Terminal 1, start NestJS on port 3001 (the Next.js prototype uses port 3000):
 
 ```bash
-cp .env.example .env
+cd /c/bootcoding-research-projects/NestJS-Voice-Agent
+PORT=3001 npm run start:dev
 ```
 
-Add your Gemini API key to `.env`:
+The API health check is `http://localhost:3001/api/health`.
 
-```env
-AI_PROVIDER=gemini
-AI_API_KEY=YOUR_GEMINI_API_KEY
-GEMINI_LIVE_MODEL=gemini-3.8-live
-```
-
-Keep your API key private. Never commit `.env` to GitHub.
-
-## 3. Start the Backend
-
-Open **Terminal 1**:
+In Terminal 2, start the Next.js prototype:
 
 ```bash
-npm run start:dev
+cd /c/bootcoding-research-projects/hiring-prototype
+npm install
+cp .env.example .env.local
+npm run dev
 ```
 
-Backend URL: `http://localhost:3000`
+Open `http://localhost:3000`. At the final damaged-item question, choose live voice, answer in English, Hindi, or Marathi, then finish to place the candidate transcript in that question's existing answer field. Typed and one-shot recording options remain available. The API key is never sent to the browser.
 
-Health check: `http://localhost:3000/api/health`
+## Standalone voice tester
 
-## 4. Start the Voice Tester
-
-Open **Terminal 2** in the project directory:
+For backend-only audio checks, run a second backend terminal command:
 
 ```bash
+cd /c/bootcoding-research-projects/NestJS-Voice-Agent
 python -m http.server 5500 --directory tools/voice-test
 ```
 
-Open your browser:
+Open `http://localhost:5500`. The browser uses 16 kHz signed PCM input and plays 24 kHz signed PCM output. Microphone access requires localhost or HTTPS.
 
-**http://localhost:5500**
-
-1. Allow microphone access.
-2. Enter a job role, if required.
-3. Click **Start conversation**.
-4. Speak with the AI interviewer.
-5. Click **Stop conversation** to end the interview.
-
-**Important:** Keep both terminals running while testing.
-
-## 5. Build and Test
-
-Build:
+## Build and tests
 
 ```bash
+cd /c/bootcoding-research-projects/NestJS-Voice-Agent
 npm run build
-```
-
-Run tests:
-
-```bash
 npm test
 ```
 
-## Project Structure
+Automated tests cover client-isolated sessions, lifecycle cleanup, audio validation, missing keys, and the final-assessment prompt. Real Gemini audio requires a valid server key and microphone access.
 
-| Module | Responsibility |
-|---|---|
-| Voice Agent | REST APIs and Socket.IO |
-| AI | Gemini Live integration |
-| Qualification | Candidate qualification |
-| Skill Verification | Role-specific verification |
-| Speech | STT/TTS boundaries |
-| Language | Language management |
-| Telephony | Future telephony integration |
-| Config | Environment configuration |
-
-## Notes
-
-- Each Socket.IO client gets an independent Gemini Live session.
-- Audio input: 16 kHz PCM.
-- Audio output: 24 kHz PCM.
-- The API key stays on the backend.
-- The browser tester is for local development.
-- Actual Gemini voice testing requires a valid API key and browser microphone access.
-
+The existing REST health, capabilities, and text-chat endpoints remain available. Each Socket.IO client has its own Gemini Live session. No audio or transcript is logged by the voice session service.
