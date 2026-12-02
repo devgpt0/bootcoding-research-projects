@@ -51,6 +51,12 @@ and create your local environment file:
 ```bash
 python -m pip install -r requirements.txt
 cp .env.example .env
+
+# macOS: install the system OCR/rendering tools used for image-based PDF text
+brew install poppler tesseract
+
+# Ubuntu/Debian alternative:
+# sudo apt-get install poppler-utils tesseract-ocr
 ```
 
 Open `.env` and add your OpenAI API key to `OPENAI_API_KEY`. The default model is
@@ -131,5 +137,10 @@ depends on whether a person's public profile is indexed and corroborated.
 The parser extracts text and applies patterns and section headings; resume
 layouts vary, so check database results against the source resumes. Supported
 formats depend on the installed `textract` parsers and any required system
-utilities. Hyperlink destinations are read from PDF annotations, DOCX/ODT, Office
-Open XML, and HTML where available. PDF link support uses `pypdf`.
+utilities. PDF text is extracted page by page; pages with embedded images (and
+pages with very little text) are rendered by Poppler and OCRed by Tesseract. OCR
+text supplements the searchable text layer, with likely duplicate lines filtered.
+Install the Python packages from `requirements.txt` and the Poppler/Tesseract
+system tools for mixed or scanned PDFs. Hyperlink destinations are read from PDF
+annotations, DOCX/ODT, Office Open XML, and HTML where available. PDF link support
+uses `pypdf`.
