@@ -39,10 +39,32 @@ from llm_inference import find_missing_social_profiles_with_retry, infer_role_wi
 EDU_STAGE_COLS = [f"{stage}_{field}" for stage in ("primary", "intermediate", "higher")
                   for field in ("qualification", "institution", "score", "year")]
 COLUMNS = (["file", "name", "mobile", "email", "linkedin", "github", "role", "summary"] + EDU_STAGE_COLS +
-           ["education_duration", "technical_skills", "languages", "experience_years", "experience_details",
+           ["education_duration", "technical_skills", "programming_language", "experience_years", "experience_details",
             "intern_duration", "intern_months", "intern_experience", "location", "projects", "certifications",
-            "achievements", "notes", "error", "llm_error", "content_hash"
+            "achievements", "notes", "content_hash"
              ])
+
+PROGRAMMING_LANGUAGES = {
+    "python": "Python", "java": "Java", "javascript": "JavaScript", "typescript": "TypeScript",
+    "c++": "C++", "c#": "C#", "c": "C", "go": "Go", "golang": "Go", "rust": "Rust",
+    "ruby": "Ruby", "php": "PHP", "kotlin": "Kotlin", "swift": "Swift", "scala": "Scala",
+    "r": "R", "matlab": "MATLAB", "sql": "SQL", "bash": "Bash", "shell": "Shell",
+    "perl": "Perl", "dart": "Dart", "lua": "Lua", "objective-c": "Objective-C",
+}
+
+
+def _programming_languages(skills):
+    """Keep known programming/query languages found in parsed technical skills."""
+    text = "; ".join(skills) if not isinstance(skills, str) else skills
+    found = []
+    for alias, canonical in PROGRAMMING_LANGUAGES.items():
+        if alias == "r":
+            match = re.search(r"\b(?:R\s+(?:programming|language)|RStudio)\b", text, re.I)
+        else:
+            match = re.search(rf"(?<![\w+#]){re.escape(alias)}(?![\w+#])", text, re.I)
+        if match and canonical not in found:
+            found.append(canonical)
+    return "; ".join(found)
 
 
 def _edu_duration(education):
@@ -129,7 +151,7 @@ def to_row(file, p):
         **_education_stages(education),
         "education_duration": _edu_duration(education),
         "technical_skills": "; ".join(p["skills"]),
-        "languages": "; ".join(p["languages"]),
+        "programming_language": _programming_languages(p["skills"]),
         "experience_years": p["total_experience_years"],
         "experience_details": "; ".join(p["experience_details"]),
         "intern_duration": "; ".join(p["internship_durations"]),
@@ -140,8 +162,6 @@ def to_row(file, p):
         "certifications": "; ".join(p["certifications"]),
         "achievements": "; ".join(p["achievements"]),
         "notes": "; ".join(p["notes"]),
-        "error": "",
-        "llm_error": "",
     }
     return row
 
@@ -207,12 +227,12 @@ def process_one(src, name):
             try:
                 row.update(enrich_empty_fields(text, row, LLM_FIELDS, model=LLM_MODEL))
             except Exception as exc:
-                row["llm_error"] = str(exc)
+                row["_llm_error"] = str(exc)
         if GPT_ROLE and not row["role"]:
             try:
                 row["role"] = infer_role_with_retry(row, GPT_MODEL, GPT_FALLBACK_MODEL)
             except Exception as exc:
-                row["llm_error"] = f"GPT role inference: {exc}"
+                row["_llm_error"] = f"GPT role inference: {exc}"
         if GPT_PROFILES and (not row["linkedin"] or not row["github"]):
             try:
                 missing = [field for field in ("linkedin", "github") if not row[field]]
@@ -222,10 +242,10 @@ def process_one(src, name):
                         row[field] = str(profiles[field])
             except Exception as exc:
                 message = f"GPT profile search: {exc}"
-                row["llm_error"] = "; ".join(filter(None, (row["llm_error"], message)))
+                row["_llm_error"] = "; ".join(filter(None, (row.get("_llm_error", ""), message)))
         return row
     except Exception as exc:  # a bad file never stops the batch; it gets a row with the error
-        return {**{c: "" for c in COLUMNS}, "file": name, "error": str(exc), "llm_error": ""}
+        return {**{c: "" for c in COLUMNS}, "file": name, "_processing_error": str(exc)}
 
 
 def load_done(path):
@@ -275,10 +295,10 @@ def run_once(src, out, workers, done, done_path, db_path, db_url=None, table_nam
                         f.flush()
                     store.save(row)
                     done.add(futs[fut])
-                    if row["error"]:
-                        print(f"FAILED {futs[fut]}: {row['error']}", file=sys.stderr)
-                    if row["llm_error"]:
-                        print(f"LLM FAILED {futs[fut]}: {row['llm_error']}", file=sys.stderr)
+                    if row.get("_processing_error"):
+                        print(f"FAILED {futs[fut]}: {row['_processing_error']}", file=sys.stderr)
+                    if row.get("_llm_error"):
+                        print(f"LLM FAILED {futs[fut]}: {row['_llm_error']}", file=sys.stderr)
                     if i % 50 == 0:
                         print(f"  {i}/{len(todo)} done")
     if done_path:

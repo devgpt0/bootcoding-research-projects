@@ -70,15 +70,15 @@ def ensure_sqlite_database(db, columns, table_name="candidates"):
         legacy = {column for column in existing
                   if re.fullmatch(r"edu[1-3]_(?:degree|college|start|end|grade)", column)
                   or re.fullmatch(r"secondary_(?:qualification|institution|score|year)", column)}
-        if legacy:
+        obsolete_output_columns = existing & {"languages", "error", "llm_error"}
+        if legacy or obsolete_output_columns:
             temp_table = f"{table}__education_migration"
             db.execute(f'DROP TABLE IF EXISTS "{temp_table}"')
             create_table(temp_table)
             keep = [column for column in [*columns, "updated_at"] if column in existing]
-            quoted = ", ".join(f'"{column}"' for column in keep)
-            db.execute(
-                f'INSERT INTO "{temp_table}" ({quoted}) SELECT {quoted} FROM "{table}"'
-            )
+            if keep:
+                quoted = ", ".join(f'"{column}"' for column in keep)
+                db.execute(f'INSERT INTO "{temp_table}" ({quoted}) SELECT {quoted} FROM "{table}"')
             db.execute(f'DROP TABLE "{table}"')
             db.execute(f'ALTER TABLE "{temp_table}" RENAME TO "{table}"')
             existing = {row[1] for row in db.execute(f'PRAGMA table_info("{table}")')}
@@ -179,6 +179,8 @@ class SQLAlchemyCandidateStore:
             self.conn.execute(text(
                 f'ALTER TABLE "{table}" ADD COLUMN IF NOT EXISTS "{column}" {kind}'
             ))
+        for obsolete in ("languages", "error", "llm_error"):
+            self.conn.execute(text(f'ALTER TABLE "{table}" DROP COLUMN IF EXISTS "{obsolete}"'))
         self.conn.execute(text(
             f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_content_hash_uq" '
             f'ON "{table}" ("content_hash") WHERE "content_hash" IS NOT NULL AND "content_hash" <> \'\''
