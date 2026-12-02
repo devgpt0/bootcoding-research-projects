@@ -56,6 +56,9 @@ NAME_STOP = {
     "resume", "curriculum", "vitae", "cv", "profile", "contact", "objective", "summary",
     "career", "declaration", "page", "details", "personal", "address", "email", "mobile",
     "phone", "skills", "education", "experience", "projects",
+    "scanned", "tapsanner", "presentation", "machine", "learning", "notes",
+    "interview", "report", "object", "oriented", "programming", "losses",
+    "fiber", "optics", "javascript", "angularjs", "document", "certificate",
 }
 
 SKILLS = [

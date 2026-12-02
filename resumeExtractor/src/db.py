@@ -46,6 +46,31 @@ def resolve_database_url(db_url=None):
     return f"postgresql+psycopg2://{auth}{host}:{port}/{quote_plus(dbname)}{query}"
 
 
+def _row_quality(row, columns):
+    values = [str(row.get(column) or "").strip() for column in columns
+              if column not in {"file", "content_hash", "email"}]
+    return (sum(bool(value) for value in values), sum(min(len(value), 200) for value in values))
+
+
+def _dedupe_sqlite_emails(db, table, columns):
+    groups = db.execute(
+        f'SELECT lower(trim("email")) FROM "{table}" '
+        f"WHERE trim(coalesce(\"email\", '')) <> '' "
+        f'GROUP BY lower(trim("email")) HAVING count(*) > 1'
+    ).fetchall()
+    selected = ", ".join(f'"{column}"' for column in columns)
+    for (email,) in groups:
+        records = db.execute(
+            f'SELECT {selected} FROM "{table}" WHERE lower(trim("email")) = ?', (email,)
+        ).fetchall()
+        rows = [dict(zip(columns, record)) for record in records]
+        winner = max(rows, key=lambda row: (_row_quality(row, columns), row["file"]))
+        db.executemany(
+            f'DELETE FROM "{table}" WHERE "file" = ?',
+            [(row["file"],) for row in rows if row["file"] != winner["file"]],
+        )
+
+
 def ensure_sqlite_database(db, columns, table_name="candidates"):
     """Create/update the SQLite table and migrate away obsolete edu1/edu2/edu3 columns."""
     table = validate_table_name(table_name)
@@ -87,6 +112,10 @@ def ensure_sqlite_database(db, columns, table_name="candidates"):
             if column not in existing:
                 kind = "REAL" if column == "experience_years" else "TEXT"
                 db.execute(f'ALTER TABLE "{table}" ADD COLUMN "{column}" {kind}')
+    _dedupe_sqlite_emails(db, table, columns)
+    db.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_email_uq" '
+               f'ON "{table}" (lower(trim("email"))) '
+               f"WHERE \"email\" IS NOT NULL AND trim(\"email\") <> ''")
     db.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS "{table}_content_hash_uq" '
                f'ON "{table}" ("content_hash") WHERE "content_hash" IS NOT NULL AND "content_hash" <> \'\'')
 
@@ -100,7 +129,21 @@ def save_sqlite_candidate(db, columns, row, table_name="candidates"):
             (content_hash, row.get("file", "")),
         ).fetchone()
         if duplicate:
-            return
+            return False
+    email = str(row.get("email") or "").strip().casefold()
+    replaced_email = False
+    if email:
+        selected = ", ".join(f'"{column}"' for column in columns)
+        existing = db.execute(
+            f'SELECT {selected} FROM "{table}" WHERE lower(trim("email")) = ? LIMIT 1',
+            (email,),
+        ).fetchone()
+        if existing and existing[columns.index("file")] != row.get("file"):
+            previous = dict(zip(columns, existing))
+            if _row_quality(row, columns) <= _row_quality(previous, columns):
+                return False
+            db.execute(f'DELETE FROM "{table}" WHERE "file" = ?', (previous["file"],))
+            replaced_email = True
     names = ", ".join(f'"{column}"' for column in columns)
     placeholders = ", ".join("?" for _ in columns)
     updates = ", ".join(
@@ -111,6 +154,7 @@ def save_sqlite_candidate(db, columns, row, table_name="candidates"):
         f'ON CONFLICT("file") DO UPDATE SET {updates}, "updated_at" = CURRENT_TIMESTAMP',
         [row.get(column, "") for column in columns],
     )
+    return not replaced_email
 
 
 class SQLiteCandidateStore:
@@ -126,7 +170,10 @@ class SQLiteCandidateStore:
         return self
 
     def save(self, row):
-        save_sqlite_candidate(self.conn, self.columns, row, self.table_name)
+        return save_sqlite_candidate(self.conn, self.columns, row, self.table_name)
+
+    def commit(self):
+        self.conn.commit()
 
     def existing_files(self):
         return {r[0] for r in self.conn.execute(f'SELECT "file" FROM "{self.table_name}"')}
@@ -197,7 +244,7 @@ class SQLAlchemyCandidateStore:
             {"hash": content_hash or "", "file": row.get("file", "")},
         ).first() if content_hash else None
         if existing_key:
-            return
+            return False
         names = ", ".join(f'"{column}"' for column in self.columns)
         params = {f"p_{i}": self._coerce_value(column, row.get(column, "")) for i, column in enumerate(self.columns)}
         placeholders = ", ".join(f":p_{i}" for i in range(len(self.columns)))

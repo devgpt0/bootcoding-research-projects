@@ -4,7 +4,7 @@ All sources expose the same two methods (`list` and `read`), so switching is one
 """
 import os
 
-SUPPORTED = (".pdf", ".docx", ".doc", ".rtf", ".odt", ".png", ".jpg", ".jpeg", ".txt")
+SUPPORTED = (".pdf", ".docx", ".doc", ".rtf", ".odt", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".txt")
 
 
 class LocalSource:
@@ -46,7 +46,7 @@ class S3Source:
           AWS_REGION / AWS_DEFAULT_REGION, or AWS_PROFILE (via env / .env / AWS config).
     """
 
-    def __init__(self, bucket=None, region_name=None, endpoint_url=None):
+    def __init__(self, bucket=None, prefix=None, region_name=None, endpoint_url=None):
         import boto3  # imported lazily so local testing needs no AWS SDK
         from botocore.config import Config
 
@@ -58,6 +58,8 @@ class S3Source:
             raise ValueError("S3 bucket is required. Pass --bucket or set S3_BUCKET in .env.")
 
         self.bucket = raw_bucket
+        configured_prefix = prefix if prefix is not None else os.environ.get("S3_PREFIX", "")
+        self.prefix = configured_prefix.strip().lstrip("/")
 
         region = region_name or os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
         endpoint = endpoint_url or os.environ.get("AWS_S3_ENDPOINT_URL")
@@ -77,7 +79,10 @@ class S3Source:
     def list(self):
         paginator = self.client.get_paginator("list_objects_v2")
         keys = []
-        for page in paginator.paginate(Bucket=self.bucket):
+        request = {"Bucket": self.bucket}
+        if self.prefix:
+            request["Prefix"] = self.prefix
+        for page in paginator.paginate(**request):
             for obj in page.get("Contents", []):
                 key = obj["Key"]
                 if not key.endswith("/") and key.lower().endswith(SUPPORTED):

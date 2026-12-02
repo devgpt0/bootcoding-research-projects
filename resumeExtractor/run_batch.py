@@ -152,7 +152,7 @@ def to_row(file, p):
         "education_duration": _edu_duration(education),
         "technical_skills": "; ".join(p["skills"]),
         "programming_language": _programming_languages(p["skills"]),
-        "experience_years": p["total_experience_years"],
+        "experience_years": (p["total_experience_years"] if p.get("experience_method") != "none" else ""),
         "experience_details": "; ".join(p["experience_details"]),
         "intern_duration": "; ".join(p["internship_durations"]),
         "intern_months": p["internship_months"] or "",
@@ -208,6 +208,29 @@ def _embedded_profile_links(name, data):
     return found
 
 
+def _looks_like_resume(parsed):
+    """Reject obvious non-resume PDFs instead of saving their titles as candidate names."""
+    sections = set(parsed.get("sections_found", []))
+    structural_sections = sections & {
+        "education", "experience", "internship", "skills", "projects", "summary",
+        "certifications", "achievements",
+    }
+    has_contact = any(parsed.get(field) for field in ("email", "phone", "linkedin", "github"))
+    evidence = {
+        "education": bool(parsed.get("education")),
+        "work": bool(parsed.get("experience_details") or parsed.get("internship_details")),
+        "skills": len(parsed.get("skills") or []) >= 3,
+        "projects": bool(parsed.get("projects")),
+        "summary": len((parsed.get("summary") or "").strip()) >= 45,
+    }
+    core_count = sum(evidence.values())
+    if has_contact and (core_count >= 1 or structural_sections):
+        return True
+    if core_count >= 2 and (parsed.get("name") or len(structural_sections) >= 2):
+        return True
+    return len(structural_sections) >= 3 and bool(parsed.get("name"))
+
+
 def process_one(src, name):
     try:
         data = src.read(name)
@@ -218,7 +241,12 @@ def process_one(src, name):
             os.makedirs(DUMP_DIR, exist_ok=True)
             with open(os.path.join(DUMP_DIR, os.path.basename(name) + ".txt"), "w", encoding="utf-8") as fh:
                 fh.write(text)
-        row = to_row(name, parse_resume(text))
+        if not text.strip():
+            raise RuntimeError("No text extracted from file")
+        parsed = parse_resume(text)
+        if not _looks_like_resume(parsed):
+            return {"file": name, "_skip_reason": "insufficient resume evidence"}
+        row = to_row(name, parsed)
         for field, url in _embedded_profile_links(name, data).items():
             if not row[field]:
                 row[field] = url
@@ -265,48 +293,88 @@ def save_candidate(db, row):
     save_sqlite_candidate(db, COLUMNS, row)
 
 
-def run_once(src, out, workers, done, done_path, db_path, db_url=None, table_name=None, force=False):
+def run_once(src, out, workers, done, done_path, db_path, db_url=None, table_name=None, force=False, limit=0, target_rows=0):
     all_files = src.list()
+    if limit > 0 and not target_rows:
+        all_files = all_files[:limit]
     store, db_label = open_candidate_store(COLUMNS, db_path, db_url, table_name)
     with store:
+        current_rows = len(store.existing_files()) if target_rows else 0
+        if target_rows and current_rows >= target_rows:
+            print(f"Database already contains {current_rows} rows (target: {target_rows}).")
+            return 0
         if out is None:
             effective_done = set() if force else store.existing_files()
         else:
             effective_done = done
-        todo = [n for n in all_files if n not in effective_done]
+        todo = [name for name in all_files if name not in effective_done]
         if not todo:
             return 0
-        t0 = time.time()
+
+        started = time.time()
         new_file = bool(out) and (not os.path.exists(out) or os.path.getsize(out) == 0)
         csv_ctx = (
             open(out, "a", newline="", encoding="utf-8-sig" if new_file else "utf-8")
             if out else contextlib.nullcontext()
         )
+        completed = saved = duplicates = skipped = failed = 0
+        report_every = max(10, min(25, workers * 2))
+        chunk_size = max(16, workers * 4)
         with csv_ctx as f:
-            w = csv.DictWriter(f, fieldnames=COLUMNS) if f is not None else None
-            if w is not None and new_file:
-                w.writeheader()
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                futs = {ex.submit(process_one, src, n): n for n in todo}
-                for i, fut in enumerate(as_completed(futs), 1):
-                    row = fut.result()
-                    if w is not None:
-                        w.writerow(row)
-                        f.flush()
-                    store.save(row)
-                    done.add(futs[fut])
-                    if row.get("_processing_error"):
-                        print(f"FAILED {futs[fut]}: {row['_processing_error']}", file=sys.stderr)
-                    if row.get("_llm_error"):
-                        print(f"LLM FAILED {futs[fut]}: {row['_llm_error']}", file=sys.stderr)
-                    if i % 50 == 0:
-                        print(f"  {i}/{len(todo)} done")
-    if done_path:
-        with open(done_path, "w", encoding="utf-8") as f:
-            json.dump(sorted(done), f)
+            writer = csv.DictWriter(f, fieldnames=COLUMNS) if f is not None else None
+            if writer is not None and new_file:
+                writer.writeheader()
+            offset = 0
+            while offset < len(todo):
+                remaining = target_rows - current_rows - saved if target_rows else chunk_size
+                if target_rows and remaining <= 0:
+                    break
+                chunk = todo[offset:offset + min(chunk_size, remaining)]
+                offset += len(chunk)
+                with ThreadPoolExecutor(max_workers=workers) as executor:
+                    futures = {executor.submit(process_one, src, name): name for name in chunk}
+                    for future in as_completed(futures):
+                        name = futures[future]
+                        try:
+                            row = future.result()
+                        except Exception as exc:
+                            row = {"file": name, "_processing_error": str(exc)}
+                        completed += 1
+                        if row.get("_processing_error"):
+                            failed += 1
+                            print(f"FAILED {name}: {row['_processing_error']}", file=sys.stderr)
+                            continue
+                        if row.get("_skip_reason"):
+                            skipped += 1
+                            done.add(name)
+                            continue
+                        if writer is not None:
+                            writer.writerow({column: row.get(column, "") for column in COLUMNS})
+                            f.flush()
+                        if store.save(row):
+                            saved += 1
+                        else:
+                            duplicates += 1
+                        done.add(name)
+                        if completed % report_every == 0:
+                            store.commit()
+                            print(
+                                f"  {completed}/{len(todo)} files; {saved} rows saved, "
+                                f"{duplicates} duplicate files, {skipped} non-resumes skipped, {failed} failed"
+                            )
+                # Commit each bounded work chunk so an interrupt cannot discard the whole batch.
+                store.commit()
+
+        if done_path:
+            with open(done_path, "w", encoding="utf-8") as fh:
+                json.dump(sorted(done), fh)
     dest = f"{out}; database updated -> {db_label}" if out else f"database updated -> {db_label}"
-    print(f"Processed {len(todo)} resumes in {time.time() - t0:.1f}s -> {dest}")
-    return len(todo)
+    print(
+        f"Finished {completed} files in {time.time() - started:.1f}s -> {dest}. "
+        f"Saved {saved} unique rows; skipped {skipped} non-resumes; "
+        f"deduplicated {duplicates}; failed {failed}."
+    )
+    return completed
 
 
 def _load_env():
@@ -330,7 +398,7 @@ def _build_source(args):
         return AzureBlobSource(args.container, args.prefix)
     if args.source == "s3":
         try:
-            return S3Source(bucket=args.bucket)
+            return S3Source(bucket=args.bucket, prefix=args.prefix or None)
         except ValueError as exc:
             sys.exit(str(exc))
     sys.exit(f"Unsupported source: {args.source}")
@@ -343,13 +411,16 @@ def main():
     ap.add_argument("--folder", default="resumes", help="local folder (source=local)")
     ap.add_argument("--container", help="Azure container (source=azure)")
     ap.add_argument("--bucket", default=None, help="AWS S3 bucket (source=s3; defaults to S3_BUCKET env var)")
-    ap.add_argument("--prefix", default="", help="Azure blob prefix (source=azure)")
+    ap.add_argument("--prefix", default="", help="S3 key prefix or Azure blob prefix")
     ap.add_argument("--out", default="candidates.csv")
     ap.add_argument("--no-csv", action="store_true", help="Do not write local CSV or .done.json files; store in database only")
     ap.add_argument("--db", default="candidates.db", help="SQLite database path for parsed candidates")
     ap.add_argument("--db-url", default=None, help="PostgreSQL/SQLAlchemy URL (overrides --db; defaults to DATABASE_URL or PG* env vars)")
     ap.add_argument("--table", default=None, help="Target database table name (defaults to DB_TABLE env var or 'candidates')")
     ap.add_argument("--workers", type=int, default=8, help="resumes processed at the same time")
+    ap.add_argument("--limit", type=int, default=0, help="process at most this many files (0 means no limit)")
+    ap.add_argument("--target-rows", type=int, default=0,
+                    help="keep reading files until the database has this many unique rows, or input is exhausted")
     ap.add_argument("--watch", action="store_true", help="keep running and pick up new resumes")
     ap.add_argument("--interval", type=int, default=60, help="seconds between checks in --watch mode")
     ap.add_argument("--force", action="store_true", help="ignore the done-list and reprocess everything")
@@ -363,6 +434,10 @@ def main():
     ap.add_argument("--gpt-model", default=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"), help="OpenAI model")
     ap.add_argument("--gpt-fallback-model", default=os.environ.get("OPENAI_FALLBACK_MODEL", ""), help="optional role inference fallback model")
     a = ap.parse_args()
+    if a.target_rows < 0:
+        ap.error("--target-rows must be zero or greater")
+    if a.target_rows and a.force:
+        ap.error("--target-rows cannot be combined with --force")
     global DUMP_DIR
     DUMP_DIR = a.dump_text
     global LLM_FIELDS, LLM_MODEL
@@ -402,12 +477,14 @@ def main():
     done = set() if (a.force or not done_path) else load_done(done_path)
 
     workers = 1 if (LLM_FIELDS or GPT_ROLE or GPT_PROFILES) else a.workers
-    processed = run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
+    processed = run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table,
+                         force=a.force, limit=a.limit, target_rows=a.target_rows)
     if processed == 0 and not a.watch:
         print("No new resumes found to process.")
     while a.watch:
         time.sleep(a.interval)
-        run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
+        run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table,
+                 force=a.force, limit=a.limit, target_rows=a.target_rows)
 
 
 if __name__ == "__main__":

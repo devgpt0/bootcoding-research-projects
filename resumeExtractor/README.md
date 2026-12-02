@@ -26,6 +26,15 @@ python run_batch.py --source local --folder demo_resumes --no-csv --db run_batch
 `--force` reprocesses files already present in the database. Run it without
 `--force` when you only want newly added resumes.
 
+For a bounded S3 run, pass the resume key prefix and a file limit. This avoids
+processing unrelated `prep/` or `job/` PDFs from the same bucket:
+
+```bash
+python run_batch.py --source s3 --prefix applicants/resume/ --limit 40 --no-csv --db resumes3.db
+```
+
+The same prefix can be set as `S3_PREFIX` in `.env`.
+
 `resume_extractor.py` remains available for its older database layout, but the
 commands below document that older entry point.
 

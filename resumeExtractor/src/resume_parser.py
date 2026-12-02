@@ -11,6 +11,8 @@ from skills import SECTION_ALIASES, ROLE_WORDS, NAME_STOP, SKILLS, CERT_KEYWORDS
 EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # Indian-friendly + international: optional +CC, 10 digits starting 6-9, or generic 10-13 digit numbers
 PHONE_RE = re.compile(r"(?<!\d)(?:\+?\d{1,3}[\s\-.]?)?(?:\(?\d{2,5}\)?[\s\-.]?){1,3}\d{3,5}(?!\d)")
+PHONE_LABEL_RE = re.compile(r"\b(?:phone|mobile|telephone|tel|contact|whatsapp)\b", re.I)
+NON_PHONE_LABEL_RE = re.compile(r"\b(?:roll|registration|student|application|employee|account|pin|postal|zip)\s*(?:number|no\.?|#|id)?\b", re.I)
 URL_RE = re.compile(r"(?:https?://)?(?:www\.)?(?:linkedin\.com|github\.com)/[A-Za-z0-9_\-./%]+", re.I)
 BULLET_RE = re.compile(r"^\s*(?:[•●▪■‣⁃∙·*\-–—>»●○◦▪]+|\d+[.)])\s*")
 
@@ -128,25 +130,40 @@ def extract_email(text):
     return m[0].lower() if m else None
 
 
-def extract_phone(text):
-    best = None
-    for m in PHONE_RE.finditer(text):
-        raw = m.group().strip()
+def extract_phone(text, allow_unlabeled=True):
+    """Prefer contact-block/labeled phones and reject likely student or application IDs."""
+    candidates = []
+    for match in PHONE_RE.finditer(text):
+        raw = match.group().strip()
         digits = re.sub(r"\D", "", raw)
         if not 10 <= len(digits) <= 13:
             continue
-        if re.fullmatch(r"(19|20)\d{2}\D*(19|20)\d{2}", raw):  # date range like 2019-2023
+        if re.fullmatch(r"(19|20)\d{2}\D*(19|20)\d{2}", raw):
             continue
-        # prefer numbers with a + or that look like Indian mobiles
-        score = (raw.startswith("+")) + (digits[-10] in "6789")
-        if best is None or score > best[0]:
-            best = (score, raw, digits)
-    if not best:
+        context = text[max(0, match.start() - 40):match.end() + 24]
+        phone_labeled = bool(PHONE_LABEL_RE.search(context))
+        if NON_PHONE_LABEL_RE.search(context) and not phone_labeled:
+            continue
+        indian_mobile = (len(digits) == 10 and digits[0] in "6789") or (
+            len(digits) == 12 and digits.startswith("91") and digits[2] in "6789"
+        )
+        explicit_country = raw.startswith("+") or (len(digits) == 12 and digits.startswith("91"))
+        if not allow_unlabeled and not (phone_labeled or raw.startswith("+")):
+            continue
+        if not (indian_mobile or phone_labeled or raw.startswith("+")):
+            continue
+        score = (5 if phone_labeled else 0) + (3 if raw.startswith("+") else 0) + (2 if indian_mobile else 0)
+        candidates.append((score, match.start(), digits, raw, explicit_country))
+    if not candidates:
         return None
-    digits = best[2]
+    _, _, digits, raw, explicit_country = max(candidates, key=lambda item: (item[0], -item[1]))
+    if len(digits) == 12 and digits.startswith("91"):
+        return "+" + digits if raw.startswith("+") else digits[2:]
+    if len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
     if len(digits) == 10:
         return digits
-    return ("+" + digits) if best[1].startswith("+") or len(digits) > 10 else digits
+    return "+" + digits if raw.startswith("+") or explicit_country else digits
 
 
 def extract_links(text):
@@ -177,40 +194,43 @@ def extract_name(header_lines, email, text=""):
     verified = _name_matching_email(text, email)
     if verified:
         return verified
-    cands = header_lines[:8]
+    cands = header_lines[:10]
     for ln in cands:
         s = ln.strip()
         if EMAIL_RE.search(s) or re.search(r"\d{5,}", s) or URL_RE.search(s):
             continue
         words = re.findall(r"[A-Za-z][A-Za-z.'\-]*", s)
-        if not 1 <= len(words) <= 4 or len(s) > 40:
+        if not 2 <= len(words) <= 4 or len(s) > 40:
             continue
-        if any(w.lower().strip(".") in NAME_STOP for w in words):
-            continue
-        if any(w.lower() in ROLE_WORDS for w in words):
+        lowered = {w.lower().strip(".") for w in words}
+        if lowered & NAME_STOP or lowered & set(ROLE_WORDS):
             continue
         if re.search(r"[^A-Za-z.'\- ]", s):
             continue
         return " ".join(w.capitalize() if w.isupper() or w.islower() else w for w in words)
-    if email:  # fallback: derive from email local-part
+    # An unseparated email local-part is ambiguous (it can be a username), so leave name blank.
+    if email:
         local = re.split(r"[._\-\d]+", email.split("@")[0])
-        local = [p for p in local if len(p) > 1]
-        if local:
-            return " ".join(p.capitalize() for p in local[:3])
+        local = [part for part in local if len(part) > 1]
+        if 2 <= len(local) <= 3 and not ({part.lower() for part in local} & NAME_STOP):
+            return " ".join(part.capitalize() for part in local)
     return None
 
 
 def extract_role(header_lines, summary_lines, name):
-    """Role = a short line near the top containing a role keyword (not the name / contact line)."""
+    """Choose a concise title segment from the header instead of copying contact/tagline text."""
+    role_pattern = re.compile(r"\b(?:" + "|".join(re.escape(word) for word in ROLE_WORDS) + r")\b", re.I)
     for ln in header_lines[:12]:
         s = ln.strip()
-        if name and s.lower() == name.lower():
+        if name and s.casefold() == name.casefold():
             continue
-        if EMAIL_RE.search(s) or re.search(r"\d{6,}", s) or len(s) > 70:
+        if EMAIL_RE.search(s) or URL_RE.search(s) or re.search(r"\d{6,}", s) or len(s) > 100:
             continue
-        low = s.lower()
-        if any(re.search(rf"\b{re.escape(w)}\b", low) for w in ROLE_WORDS):
-            return re.sub(r"^(?:designation|role|position|applying for|objective)\s*[:\-]\s*", "", s, flags=re.I).strip()
+        s = re.sub(r"^(?:designation|role|position|applying for|objective)\s*[:\-]\s*", "", s, flags=re.I)
+        segments = [part.strip(" ,:-") for part in re.split(r"[|•;]|\s*:\s*", s) if part.strip(" ,:-")]
+        candidates = [part for part in segments if len(part) <= 65 and role_pattern.search(part)]
+        if candidates:
+            return min(candidates, key=len)
     # fallback: "seeking the position of X" / "as a X" in summary
     for ln in summary_lines[:6]:
         m = re.search(r"(?:position|role|post|opportunity)\s+(?:of|as)\s+(?:an?\s+)?([A-Z][\w+#./ \-]{2,40}?)(?:[,.]| in | at | with )", ln)
@@ -665,8 +685,9 @@ def parse_resume(text: str) -> dict:
     lines = [l.strip() for l in text.split("\n") if l.strip()]
     header, sec = split_sections(lines)
 
-    email = extract_email(text)
-    phone = extract_phone("\n".join(header) if header else text) or extract_phone(text)
+    header_text = "\n".join(header)
+    email = extract_email(header_text) or extract_email(text)
+    phone = extract_phone(header_text) or extract_phone(text, allow_unlabeled=False)
     name = extract_name(header or lines, email, text)
     linkedin, github = extract_profile_links(text)
 
