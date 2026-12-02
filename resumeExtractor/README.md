@@ -12,7 +12,7 @@ On startup, existing duplicate-email records are reduced to the most recently
 updated row (ties are resolved by source file name).
 
 ```bash
-python run_batch.py --source local --folder demo_resumes --no-csv --db run_batchresume.db
+python run_batch.py --source s3 --no-csv --table try3_resume(#name in which you want to store data in postgrase)
 ```
 
 Add `--gpt-role` to infer blank roles and `--gpt-profiles` to search for blank
