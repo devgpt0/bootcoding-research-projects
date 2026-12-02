@@ -11,7 +11,7 @@ import path from "node:path";
 export async function saveApplication(
   id: string,
   record: object,
-  voice?: { ext: string; bytes: Uint8Array },
+  voices: { questionId: string; ext: string; bytes: Uint8Array }[] = [],
 ) {
   const dir = path.join(process.cwd(), "data", "applications", id);
   const file = path.join(dir, "application.json");
@@ -20,7 +20,9 @@ export async function saveApplication(
   if (await access(file).then(() => true, () => false)) return;
 
   await mkdir(dir, { recursive: true });
-  if (voice) await writeFile(path.join(dir, `voice.${voice.ext}`), voice.bytes);
+  for (const voice of voices) {
+    await writeFile(path.join(dir, `voice-${voice.questionId}.${voice.ext}`), voice.bytes);
+  }
   // Written last, so application.json only exists once the voice note is safe.
   await writeFile(file, JSON.stringify(record, null, 2), { flag: "wx" }).catch((e) => {
     if (e.code !== "EEXIST") throw e;

@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import Chat from "@/components/Chat";
 
 const COUNTRIES = [
   { code: "+91", flag: "🇮🇳" }, { code: "+1", flag: "🇺🇸" }, { code: "+44", flag: "🇬🇧" },
@@ -8,7 +10,7 @@ const COUNTRIES = [
 ];
 const RESEND_SECONDS = 30;
 
-type View = "phone" | "otp" | "done";
+type View = "phone" | "otp" | "interview";
 
 export default function PhoneOtpFlow() {
   const [view, setView] = useState<View>("phone");
@@ -20,9 +22,12 @@ export default function PhoneOtpFlow() {
   const [otpMsg, setOtpMsg] = useState("");
   const [seconds, setSeconds] = useState(RESEND_SECONDS);
   const [verifying, setVerifying] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
   const code = digits.join("");
+
+  useEffect(() => setMounted(true), []);
 
   // Resend countdown
   useEffect(() => {
@@ -89,7 +94,7 @@ export default function PhoneOtpFlow() {
     // TODO: replace with a real verification call; this prototype accepts any 6 digits
     setTimeout(() => {
       setVerifying(false);
-      setView("done");
+      setView("interview");
     }, 800);
   }
 
@@ -151,16 +156,9 @@ export default function PhoneOtpFlow() {
           </div>
         </section>
       )}
-
-      {view === "done" && (
-        <section className="view on" aria-live="polite">
-          <div className="otp-card">
-            <div className="ok" aria-hidden="true">✓</div>
-            <h2>You’re verified</h2>
-            <p>Your sample assessment is starting on WhatsApp now. You’ll see a real task, an AI interview and the integrity report.</p>
-            <button className="cta" onClick={() => { setNum(""); setView("phone"); }}>Back to home</button>
-          </div>
-        </section>
+      {view === "interview" && mounted && createPortal(
+        <Chat key="verified-interview" startFresh />,
+        document.body,
       )}
     </>
   );

@@ -1,7 +1,10 @@
+@font-face{font-family:"Bricolage Grotesque";src:url("/fonts/bricolage-grotesque-latin.woff2") format("woff2");font-style:normal;font-weight:500 700;font-display:swap}
+@font-face{font-family:"DM Sans";src:url("/fonts/dm-sans-latin.woff2") format("woff2");font-style:normal;font-weight:400 600;font-display:swap}
 :root{
   --bg:#FFFFFF; --surface:#FFFFFF; --ink:#0A2E23; --muted:#4E6B60; --line:#D7E8DF;
   --green:#1F7A5A; --green-2:#2FA77A; --mint:#E4F5EC; --glow:rgba(47,167,122,.22); --err:#B42318;
-  --display:var(--font-display),"Segoe UI",system-ui,sans-serif; --body:var(--font-body),"Segoe UI",system-ui,sans-serif;
+  --display:"Bricolage Grotesque","Segoe UI",system-ui,sans-serif; --body:"DM Sans","Segoe UI",system-ui,sans-serif;
+  --font-display:"Bricolage Grotesque"; --font-body:"DM Sans";
   box-sizing:border-box; padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
 }
 html{color-scheme:light;scroll-padding-top:env(safe-area-inset-top,0px)}
