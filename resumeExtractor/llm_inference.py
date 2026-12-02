@@ -96,9 +96,10 @@ def _canonical_profile_url(value: object, field: str) -> str:
     host = (parsed.hostname or "").lower()
     path_parts = [part for part in parsed.path.split("/") if part]
     if field == "linkedin":
-        valid = host in {"linkedin.com", "www.linkedin.com"} and len(path_parts) >= 2 and path_parts[0].lower() in {"in", "pub"}
+        valid = host in {"linkedin.com", "www.linkedin.com"} and len(path_parts) == 2 and path_parts[0].lower() == "in"
     else:
-        valid = host in {"github.com", "www.github.com"} and bool(path_parts)
+        reserved = {"about", "apps", "blog", "collections", "contact", "features", "login", "marketplace", "new", "orgs", "organizations", "pricing", "search", "settings", "signup", "site", "sponsors", "topics"}
+        valid = host in {"github.com", "www.github.com"} and len(path_parts) == 1 and path_parts[0].lower() not in reserved
     return f"https://{host}{parsed.path.rstrip('/')}" if valid else ""
 
 
@@ -144,12 +145,12 @@ def _profile_search_hints(record: dict[str, str], name: str) -> list[str]:
     """Build exact-name and distinctive-résumé queries for LinkedIn/GitHub."""
     hints = [f'site:linkedin.com/in "{name}"', f'site:github.com "{name}"']
     seen = {hint.lower() for hint in hints}
-    for field in ("projects", "education_details", "experience_details", "technical_skills", "certifications", "achievements"):
+    for field in ("projects", "education_details", "experience_details", "certifications", "achievements", "technical_skills"):
         raw = EMAIL_RE.sub("", str(record.get(field, "") or ""))
         raw = PHONE_RE.sub("", raw)
         for part in re.split(r"[;|\n]+", raw):
-            term = _clean(part).strip(" \t\"'.,:;-")[:90]
-            if len(term) < 5:
+            term = _clean(part).strip(" \t\"'.,:;-")[:65]
+            if len(term) < 5 or len(term.split()) > 9:
                 continue
             for domain in ("linkedin.com/in", "github.com"):
                 hint = f'site:{domain} "{name}" "{term}"'
@@ -206,7 +207,9 @@ def find_missing_social_profiles(
                 "phrases on the relevant profile domains. If needed, try reasonable name spelling variants while "
                 "keeping distinctive resume terms. Open promising results and compare the profile itself and other "
                 "public pages against the resume. A same-name result alone is not a match: require the exact name "
-                "plus at least two distinct career or education details that agree. Do not guess, construct, or "
+                "plus at least two distinct career or education details that agree for EACH returned profile. "
+                "List the matching facts separately for LinkedIn and GitHub, prefixed 'linkedin:' or 'github:'. "
+                "Do not guess, construct, or "
                 "infer a profile URL from a username. Return a profile only when a public source directly shows "
                 "that URL and identity is corroborated. Summarize what you found and list the specific matching "
                 "resume facts. Never return phone numbers or email addresses. Use an empty profile string and "
@@ -230,13 +233,14 @@ def find_missing_social_profiles(
         facts = answer.get("match_evidence", [])
         if isinstance(facts, str):
             facts = [facts]
-        facts = [_clean(str(item))[:400] for item in facts if _clean(str(item))][:8]
+        facts = [_clean(str(item))[:400] for item in facts if _clean(str(item))][:12]
         for field in missing:
             url = _canonical_profile_url(answer.get(field), field)
             confidence = float(answer.get(f"{field}_confidence", 0) or 0)
-            # Require a direct search source, high confidence, and multiple match facts.
+            field_facts = [fact for fact in facts if fact.lower().startswith(f"{field}:")]
+            # Require a direct search source, high confidence, and two facts for this profile.
             if (url and url in {_canonical_profile_url(source, field) for source in sources}
-                    and confidence >= 0.85 and len(facts) >= 2):
+                    and confidence >= 0.85 and len(field_facts) >= 2):
                 result[field] = url
         result["sources"] = sorted(sources)
         result["search_queries"] = _response_search_queries(response)

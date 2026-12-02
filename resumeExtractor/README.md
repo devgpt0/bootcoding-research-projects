@@ -93,9 +93,11 @@ path, phone number, and email address. Embedded phone numbers and email addresse
 are also removed. GPT starts with exact-name searches on LinkedIn and GitHub,
 then tries domain-limited searches using distinctive résumé terms such as
 projects, education, and work history. It must match the exact name and at least
-two career or education details. A profile URL is saved only if it is a valid
+two career or education details for each proposed profile. A profile URL is saved only if it is a valid
 LinkedIn or GitHub profile URL, appears in the API's actual web-search sources,
-and has a confidence score of at least `0.85`. Uncertain matches remain blank.
+and has a confidence score of at least `0.85`. GitHub repository URLs are not
+treated as person profiles. Uncertain matches remain blank; search coverage
+depends on whether a person's public profile is indexed and corroborated.
 
 The parser extracts text and applies patterns and section headings; resume
 layouts vary, so check database results against the source resumes. Supported

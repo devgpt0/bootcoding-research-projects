@@ -168,12 +168,12 @@ def _name_from_text(lines: list[str], full_text: str) -> str:
     explicit = re.search(r"(?im)^\s*(?:name)\s*:\s*(.+?)\s*$", full_text)
     if explicit:
         return clean(explicit.group(1))
-    for raw in lines[:8]:
+    for raw in lines[:12]:
         line = clean(raw)
         low = line.lower()
         if not line or len(line) > 60 or EMAIL_RE.search(line) or PHONE_RE.search(line):
             continue
-        if any(word in low for word in ("resume", "curriculum vitae", "linkedin", "github", "@", "http", "profile", "objective")):
+        if any(word in low for word in ("resume", "curriculum vitae", "linkedin", "github", "@", "http", "profile", "objective", "embedded link", "destinations", "contact", "education")):
             continue
         if re.search(r"\d", line) or _heading(line):
             continue
@@ -237,15 +237,16 @@ def project_titles(lines: Iterable[str]) -> list[str]:
 
 
 def parse_resume(text: str, file_name: str) -> dict[str, str]:
-    lines = [clean(line) for line in text.splitlines() if clean(line)]
-    sections = split_sections(text)
-    phone_match = PHONE_RE.search(text)
-    email = _first_match(EMAIL_RE, text)
+    body = text.split("\n\nEmbedded link destinations:\n", 1)[0]
+    lines = [clean(line) for line in body.splitlines() if clean(line)]
+    sections = split_sections(body)
+    phone_match = PHONE_RE.search(body)
+    email = _first_match(EMAIL_RE, body)
     linkedin = _first_match(re.compile(r"(?:https?://)?(?:www\.)?linkedin\.com/[^\s|,)]+", re.I), text)
     github = _first_match(re.compile(r"(?:https?://)?(?:www\.)?github\.com/[^\s|,)]+", re.I), text)
     found_links = re.findall(r"(?:https?://|www\.|mailto:)[^\s<>\]\[(){}\"']+", text, re.I)
     found_links = [link.rstrip(".,;:") for link in found_links]
-    location = _first_match(re.compile(r"(?im)^\s*(?:location|address|based in)\s*:\s*(.+?)\s*$"), text, 1)
+    location = _first_match(re.compile(r"(?im)^\s*(?:location|address|based in)\s*:\s*(.+?)\s*$"), body, 1)
     if not location:
         # Common city, state/country line directly below a candidate's name.
         for line in lines[:8]:
@@ -275,16 +276,16 @@ def parse_resume(text: str, file_name: str) -> dict[str, str]:
             if start and end:
                 internship_months = str(max(0, (end - start) * 12))
 
-    parsed_role = _role_from_text(lines, text)
+    parsed_role = _role_from_text(lines, body)
     return {
         "file": file_name,
-        "name": _name_from_text(lines, text),
+        "name": _name_from_text(lines, body),
         "mobile": format_phone(phone_match.group()) if phone_match else "",
         "email": email,
         "linkedin": linkedin,
         "github": github,
         "role": parsed_role,
-        "education_duration": "; ".join(education_dates(edu_lines, text)),
+        "education_duration": "; ".join(education_dates(edu_lines, body)),
         "education_details": "; ".join(edu_lines),
         "technical_skills": "; ".join(skills),
         "experience_years": total_experience_years(exp_lines),
