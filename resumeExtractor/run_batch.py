@@ -1,0 +1,394 @@
+"""Parse many resumes automatically and write them to ONE CSV (one row per resume).
+
+One-off run over everything in a folder (8 files at a time):
+    python run_batch.py --folder resumes --out candidates.csv --workers 8
+Keep running and pick up new resumes as they arrive (checks every 60 s):
+    python run_batch.py --folder resumes --out candidates.csv --workers 8 --watch
+Azure Blob instead of a folder:
+    python run_batch.py --source azure --container resumes --prefix inbox/ --out candidates.csv --watch
+AWS S3 instead of a folder (uses .env or CLI flags):
+    python run_batch.py --source s3 --bucket my-resumes-bucket --out candidates.csv
+
+Files already processed are remembered in <out>.done.json and skipped next time (use --force to redo all).
+New rows are APPENDED to the CSV, so you can keep dropping resumes in.
+"""
+import argparse
+import contextlib
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from urllib.parse import urlparse
+from xml.etree import ElementTree
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "src"))
+from resume_parser import parse_resume  # noqa: E402
+from storage import LocalSource, AzureBlobSource, S3Source  # noqa: E402
+from text_reader import file_to_text  # noqa: E402
+from ollama_enrichment import ENRICHABLE_FIELDS, enrich_empty_fields  # noqa: E402
+from db import ensure_sqlite_database, open_candidate_store, save_sqlite_candidate  # noqa: E402
+from llm_inference import find_missing_social_profiles_with_retry, infer_role_with_retry  # noqa: E402
+
+# Education groups: Class 10 (Primary), Class 12 (Intermediate), and college/university (Higher).
+EDU_STAGE_COLS = [f"{stage}_{field}" for stage in ("primary", "intermediate", "higher")
+                  for field in ("qualification", "institution", "score", "year")]
+COLUMNS = (["file", "name", "mobile", "email", "linkedin", "github", "role", "summary"] + EDU_STAGE_COLS +
+           ["education_duration", "technical_skills", "languages", "experience_years", "experience_details",
+            "intern_duration", "intern_months", "intern_experience", "location", "projects", "certifications",
+            "achievements", "notes", "error", "llm_error", "content_hash"
+             ])
+
+
+def _edu_duration(education):
+    out = []
+    for e in education:
+        span = f"{e['start']} - {e['end']}" if e["start"] and e["end"] else (e["end"] or e["start"])
+        out.append(f"{e['degree'] or e['college']}: {span}" if span else (e["degree"] or e["college"]))
+    return "; ".join(out)
+
+
+def format_phone(phone):
+    """Keep the mobile value as digits only, without country code or separators."""
+    if not phone:
+        return ""
+    d = "".join(c for c in phone if c.isdigit())
+    if len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    elif len(d) == 11 and d.startswith("0"):
+        d = d[1:]
+    return d
+
+
+def _education_stage(entry):
+    """Identify an education record from its explicit degree/class label."""
+    text = f"{entry.get('degree', '') or ''} {entry.get('college', '') or ''}".lower()
+    if re.search(r"\b(?:12th|class\s*(?:12|xii)|xii|hsc|intermediate|higher\s+secondary|senior\s+secondary)\b", text):
+        return "intermediate"
+    if re.search(r"\b(?:10th|class\s*(?:10|x)|x|ssc|matric(?:ulation)?|secondary)\b", text):
+        return "primary"
+    if re.search(r"\b(?:b\.?tech|m\.?tech|b\.?e\.?|m\.?e\.?|b\.?sc|m\.?sc|b\.?ca|m\.?ca|b\.?com|m\.?com|bba|mba|bachelor|master|ph\.?d|diploma|pgdm|b\.?arch)\b", text):
+        return "higher"
+    return "other"
+
+
+def _normalized_education(education):
+    """Present the highest qualification first and normalize school-level degree labels."""
+    selected = {stage: None for stage in ("higher", "intermediate", "primary")}
+    other = []
+    for entry in education:
+        stage = _education_stage(entry)
+        if stage == "other":
+            other.append(dict(entry))
+        elif selected[stage] is None:
+            selected[stage] = dict(entry)
+    ordered = [selected[stage] for stage in ("higher", "intermediate", "primary") if selected[stage]] + other
+    for entry in ordered:
+        stage = _education_stage(entry)
+        if stage == "intermediate":
+            entry["degree"] = "12th Standard"
+        elif stage == "primary":
+            entry["degree"] = "10th Standard"
+    return ordered
+
+
+def _education_stages(education):
+    """Map parsed records into explicit Class 10, Class 12, and higher-education columns."""
+    stages = {stage: {field: "" for field in ("qualification", "institution", "score", "year")}
+              for stage in ("primary", "intermediate", "higher")}
+    for entry in education:
+        stage = _education_stage(entry)
+        if stage == "other" or stages[stage]["qualification"]:
+            continue
+        stages[stage] = {
+            "qualification": entry.get("degree", "") or "",
+            "institution": entry.get("college", "") or "",
+            "score": entry.get("grade", "") or "",
+            "year": entry.get("end", "") or entry.get("start", "") or "",
+        }
+    return {f"{stage}_{field}": value for stage, values in stages.items()
+            for field, value in values.items()}
+
+
+def to_row(file, p):
+    education = _normalized_education(p["education"])
+    row = {
+        "file": file,
+        "name": p["name"] or "",
+        "mobile": format_phone(p["phone"]),
+        "email": p["email"] or "",
+        "linkedin": p["linkedin"] or "",
+        "github": p["github"] or "",
+        "role": p["role"] or "",
+        "summary": p["summary"] or "",
+        **_education_stages(education),
+        "education_duration": _edu_duration(education),
+        "technical_skills": "; ".join(p["skills"]),
+        "languages": "; ".join(p["languages"]),
+        "experience_years": p["total_experience_years"],
+        "experience_details": "; ".join(p["experience_details"]),
+        "intern_duration": "; ".join(p["internship_durations"]),
+        "intern_months": p["internship_months"] or "",
+        "intern_experience": "; ".join(p["internship_details"]),
+        "location": p["location"] or "",
+        "projects": "; ".join(x["name"] for x in p["projects"]),
+        "certifications": "; ".join(p["certifications"]),
+        "achievements": "; ".join(p["achievements"]),
+        "notes": "; ".join(p["notes"]),
+        "error": "",
+        "llm_error": "",
+    }
+    return row
+
+
+DUMP_DIR = None  # set by --dump-text: saves the text textract extracts from each resume
+LLM_FIELDS = []
+LLM_MODEL = "qwen3.5:4b"
+GPT_ROLE = False
+GPT_PROFILES = False
+GPT_MODEL = "gpt-4.1-mini"
+GPT_FALLBACK_MODEL = ""
+
+
+def _embedded_profile_links(name, data):
+    """Read PDF/DOCX hyperlink targets hidden behind labels such as GitHub."""
+    urls = []
+    try:
+        suffix = os.path.splitext(name)[1].lower()
+        if suffix == ".pdf":
+            from pypdf import PdfReader
+            for page in PdfReader(io.BytesIO(data)).pages:
+                for ref in page.get("/Annots", []):
+                    action = ref.get_object().get("/A")
+                    if action and action.get("/URI"):
+                        urls.append(str(action["/URI"]))
+        elif suffix == ".docx":
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                rels = ElementTree.fromstring(archive.read("word/_rels/document.xml.rels"))
+                urls.extend(rel.attrib["Target"] for rel in rels
+                            if rel.attrib.get("TargetMode") == "External"
+                            and rel.attrib.get("Type", "").endswith("/hyperlink")
+                            and rel.attrib.get("Target"))
+    except (ImportError, OSError, ValueError, KeyError, zipfile.BadZipFile):
+        pass
+    found = {}
+    for url in urls:
+        parsed = urlparse(url if url.startswith(("http://", "https://")) else "https://" + url)
+        host = (parsed.hostname or "").lower()
+        path = [part for part in parsed.path.split("/") if part]
+        if host in {"linkedin.com", "www.linkedin.com"} and len(path) == 2 and path[0].lower() == "in":
+            found.setdefault("linkedin", url)
+        elif host in {"github.com", "www.github.com"} and len(path) == 1:
+            found.setdefault("github", url)
+    return found
+
+
+def process_one(src, name):
+    try:
+        data = src.read(name)
+        text = file_to_text(name, data)
+        normalized_text = " ".join(text.casefold().split())
+        content_hash = hashlib.sha256(normalized_text.encode("utf-8")).hexdigest()
+        if DUMP_DIR:
+            os.makedirs(DUMP_DIR, exist_ok=True)
+            with open(os.path.join(DUMP_DIR, os.path.basename(name) + ".txt"), "w", encoding="utf-8") as fh:
+                fh.write(text)
+        row = to_row(name, parse_resume(text))
+        for field, url in _embedded_profile_links(name, data).items():
+            if not row[field]:
+                row[field] = url
+        row["content_hash"] = content_hash
+        if LLM_FIELDS:
+            try:
+                row.update(enrich_empty_fields(text, row, LLM_FIELDS, model=LLM_MODEL))
+            except Exception as exc:
+                row["llm_error"] = str(exc)
+        if GPT_ROLE and not row["role"]:
+            try:
+                row["role"] = infer_role_with_retry(row, GPT_MODEL, GPT_FALLBACK_MODEL)
+            except Exception as exc:
+                row["llm_error"] = f"GPT role inference: {exc}"
+        if GPT_PROFILES and (not row["linkedin"] or not row["github"]):
+            try:
+                missing = [field for field in ("linkedin", "github") if not row[field]]
+                profiles = find_missing_social_profiles_with_retry(row, GPT_MODEL, fields=missing)
+                for field in missing:
+                    if profiles.get(field):
+                        row[field] = str(profiles[field])
+            except Exception as exc:
+                message = f"GPT profile search: {exc}"
+                row["llm_error"] = "; ".join(filter(None, (row["llm_error"], message)))
+        return row
+    except Exception as exc:  # a bad file never stops the batch; it gets a row with the error
+        return {**{c: "" for c in COLUMNS}, "file": name, "error": str(exc), "llm_error": ""}
+
+
+def load_done(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def ensure_database(db):
+    """Create/update the SQLite table and migrate away obsolete edu1/edu2/edu3 columns."""
+    ensure_sqlite_database(db, COLUMNS)
+
+
+def save_candidate(db, row):
+    save_sqlite_candidate(db, COLUMNS, row)
+
+
+def run_once(src, out, workers, done, done_path, db_path, db_url=None, table_name=None, force=False):
+    all_files = src.list()
+    store, db_label = open_candidate_store(COLUMNS, db_path, db_url, table_name)
+    with store:
+        if out is None:
+            effective_done = set() if force else store.existing_files()
+        else:
+            effective_done = done
+        todo = [n for n in all_files if n not in effective_done]
+        if not todo:
+            return 0
+        t0 = time.time()
+        new_file = bool(out) and (not os.path.exists(out) or os.path.getsize(out) == 0)
+        csv_ctx = (
+            open(out, "a", newline="", encoding="utf-8-sig" if new_file else "utf-8")
+            if out else contextlib.nullcontext()
+        )
+        with csv_ctx as f:
+            w = csv.DictWriter(f, fieldnames=COLUMNS) if f is not None else None
+            if w is not None and new_file:
+                w.writeheader()
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = {ex.submit(process_one, src, n): n for n in todo}
+                for i, fut in enumerate(as_completed(futs), 1):
+                    row = fut.result()
+                    if w is not None:
+                        w.writerow(row)
+                        f.flush()
+                    store.save(row)
+                    done.add(futs[fut])
+                    if row["error"]:
+                        print(f"FAILED {futs[fut]}: {row['error']}", file=sys.stderr)
+                    if row["llm_error"]:
+                        print(f"LLM FAILED {futs[fut]}: {row['llm_error']}", file=sys.stderr)
+                    if i % 50 == 0:
+                        print(f"  {i}/{len(todo)} done")
+    if done_path:
+        with open(done_path, "w", encoding="utf-8") as f:
+            json.dump(sorted(done), f)
+    dest = f"{out}; database updated -> {db_label}" if out else f"database updated -> {db_label}"
+    print(f"Processed {len(todo)} resumes in {time.time() - t0:.1f}s -> {dest}")
+    return len(todo)
+
+
+def _load_env():
+    """Load environment variables from resume_parser/.env or repo-root .env if present."""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (os.path.join(base_dir, ".env"), os.path.join(os.path.dirname(base_dir), ".env")):
+        if os.path.exists(candidate):
+            load_dotenv(candidate, override=False)
+
+
+def _build_source(args):
+    if args.source == "local":
+        return LocalSource(args.folder)
+    if args.source == "azure":
+        if not args.container:
+            sys.exit("--container is required when --source azure is used.")
+        return AzureBlobSource(args.container, args.prefix)
+    if args.source == "s3":
+        try:
+            return S3Source(bucket=args.bucket)
+        except ValueError as exc:
+            sys.exit(str(exc))
+    sys.exit(f"Unsupported source: {args.source}")
+
+
+def main():
+    _load_env()
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--source", choices=["local", "azure", "s3"], default="local")
+    ap.add_argument("--folder", default="resumes", help="local folder (source=local)")
+    ap.add_argument("--container", help="Azure container (source=azure)")
+    ap.add_argument("--bucket", default=None, help="AWS S3 bucket (source=s3; defaults to S3_BUCKET env var)")
+    ap.add_argument("--prefix", default="", help="Azure blob prefix (source=azure)")
+    ap.add_argument("--out", default="candidates.csv")
+    ap.add_argument("--no-csv", action="store_true", help="Do not write local CSV or .done.json files; store in database only")
+    ap.add_argument("--db", default="candidates.db", help="SQLite database path for parsed candidates")
+    ap.add_argument("--db-url", default=None, help="PostgreSQL/SQLAlchemy URL (overrides --db; defaults to DATABASE_URL or PG* env vars)")
+    ap.add_argument("--table", default=None, help="Target database table name (defaults to DB_TABLE env var or 'candidates')")
+    ap.add_argument("--workers", type=int, default=8, help="resumes processed at the same time")
+    ap.add_argument("--watch", action="store_true", help="keep running and pick up new resumes")
+    ap.add_argument("--interval", type=int, default=60, help="seconds between checks in --watch mode")
+    ap.add_argument("--force", action="store_true", help="ignore the done-list and reprocess everything")
+    ap.add_argument("--dump-text", metavar="DIR", help="also save the extracted text of each resume into DIR (for debugging)")
+    ap.add_argument("--ollama-fill", action="store_true",
+                     help="ask local Ollama to fill selected blank fields (email/phone are never sent)")
+    ap.add_argument("--ollama-model", default=os.environ.get("OLLAMA_MODEL", "qwen3.5:4b"),
+                     help="local Ollama model name (default: qwen3.5:4b or OLLAMA_MODEL)")
+    ap.add_argument("--gpt-role", action="store_true", help="infer a blank role with GPT")
+    ap.add_argument("--gpt-profiles", action="store_true", help="search for missing LinkedIn and GitHub profiles with GPT")
+    ap.add_argument("--gpt-model", default=os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"), help="OpenAI model")
+    ap.add_argument("--gpt-fallback-model", default=os.environ.get("OPENAI_FALLBACK_MODEL", ""), help="optional role inference fallback model")
+    a = ap.parse_args()
+    global DUMP_DIR
+    DUMP_DIR = a.dump_text
+    global LLM_FIELDS, LLM_MODEL
+    global GPT_ROLE, GPT_PROFILES, GPT_MODEL, GPT_FALLBACK_MODEL
+    GPT_ROLE, GPT_PROFILES = a.gpt_role, a.gpt_profiles
+    GPT_MODEL, GPT_FALLBACK_MODEL = a.gpt_model, a.gpt_fallback_model
+    if (GPT_ROLE or GPT_PROFILES) and not os.environ.get("OPENAI_API_KEY"):
+        sys.exit("Set OPENAI_API_KEY in .env to use --gpt-role or --gpt-profiles.")
+    if a.ollama_fill:
+        print("Columns Qwen may fill (only if blank):")
+        print(", ".join(sorted(ENRICHABLE_FIELDS)))
+        chosen = input("Enter comma-separated column names, or 'all': ").strip()
+        if chosen.lower() == "all":
+            LLM_FIELDS = sorted(ENRICHABLE_FIELDS)
+        else:
+            LLM_FIELDS = [field.strip() for field in chosen.split(",") if field.strip()]
+        invalid = sorted(set(LLM_FIELDS) - ENRICHABLE_FIELDS)
+        if invalid:
+            sys.exit("Unsupported or protected columns: " + ", ".join(invalid))
+        if not LLM_FIELDS:
+            sys.exit("No columns selected; nothing was processed.")
+        LLM_MODEL = a.ollama_model
+        print(f"Using local Ollama model {LLM_MODEL}; contact details will be redacted before each request.")
+
+    src = _build_source(a)
+    out_path = None if a.no_csv else a.out
+    done_path = None if a.no_csv else (a.out + ".done.json")
+    if out_path:
+        if os.path.exists(out_path):  # Windows may prevent writes while another program has the file open
+            try:
+                open(out_path, "a").close()
+            except PermissionError:
+                sys.exit(f"\nCannot write {out_path}: it is open in another program.\n"
+                         f"Close it there, then run this command again.")
+        if a.force and os.path.exists(out_path):
+            os.remove(out_path)
+    done = set() if (a.force or not done_path) else load_done(done_path)
+
+    workers = 1 if (LLM_FIELDS or GPT_ROLE or GPT_PROFILES) else a.workers
+    processed = run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
+    if processed == 0 and not a.watch:
+        print("No new resumes found to process.")
+    while a.watch:
+        time.sleep(a.interval)
+        run_once(src, out_path, workers, done, done_path, a.db, a.db_url, a.table, force=a.force)
+
+
+if __name__ == "__main__":
+    main()

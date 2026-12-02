@@ -1,5 +1,34 @@
 # Resume Extractor
 
+## Batch entry point
+
+`run_batch.py` is now the main entry point for the full candidate column set.
+It uses the original batch parser, reader, storage, enrichment, and database
+modules in `src/`. A local sample can be written with:
+
+```bash
+python run_batch.py --source local --folder demo_resumes --no-csv --db run_batchresume.db
+```
+
+Add `--gpt-role` to infer blank roles and `--gpt-profiles` to search for blank
+LinkedIn and GitHub profiles. These flags use `llm_inference.py` and require
+`OPENAI_API_KEY` in `.env`. GPT only fills blank values and never replaces a
+profile or role already parsed from the resume. The batch reader also recovers
+PDF and DOCX hyperlink targets hidden behind linked words. The original batch
+parser and Ollama option remain available.
+
+For example, to enrich the sample with GPT after adding an OpenAI key:
+
+```bash
+python run_batch.py --source local --folder demo_resumes --no-csv --db run_batchresume.db --gpt-role --gpt-profiles --force
+```
+
+`--force` reprocesses files already present in the database. Run it without
+`--force` when you only want newly added resumes.
+
+`resume_extractor.py` remains available for its older database layout, but the
+commands below document that older entry point.
+
 A Python command-line tool that reads resumes from a local folder or Amazon S3,
 extracts text with `textract`, parses resume details, and saves one row per resume
 to a SQLite database.

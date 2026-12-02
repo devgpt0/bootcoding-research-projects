@@ -3,5 +3,6 @@ __pycache__/
 *.py[cod]
 resumes.db
 resumes.sqlite3
+run_batchresume.db
 demo_resumes/*
 !demo_resumes/README.md
