@@ -1,5 +1,11 @@
 import { Module } from '@nestjs/common';
-import { CandidateController } from './candidate.controller';
-import { CandidateService } from './candidate.service';
-@Module({ controllers: [CandidateController], providers: [CandidateService] })
+import { WhatsAppService } from './whatsapp.service';
+import { CandidateFlowService } from './candidate-flow.service';
+import { CandidateFlowController } from './candidate-flow.controller';
+import { WhatsAppWebhookController } from './whatsapp-webhook.controller';
+
+@Module({
+  controllers: [CandidateFlowController, WhatsAppWebhookController],
+  providers: [WhatsAppService, CandidateFlowService],
+})
 export class AppModule {}

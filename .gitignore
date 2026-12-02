@@ -14,3 +14,5 @@ frontend/whatsapp-web/.next/
 frontend/whatsapp-web/node_modules/
 frontend/whatsapp-web/out/
 backend/nestjs/dist/
+*.db-shm
+*.db-wal

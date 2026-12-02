@@ -1,0 +1,52 @@
+import { Body, Controller, Get, Headers, Post, Query } from '@nestjs/common';
+import { CandidateFlowService } from './candidate-flow.service';
+
+@Controller('candidate-flow')
+export class CandidateFlowController {
+  constructor(private readonly flow: CandidateFlowService) {}
+
+  @Post('start')
+  start(@Body() b: { name?: string; phone?: string; phone_number?: string; role?: string; company?: string }) {
+    return this.flow.start(b.name || '', b.phone ?? b.phone_number ?? '', b.role, b.company);
+  }
+
+  @Post('verify')
+  verify(@Body() b: { phone?: string; phone_number?: string; otp?: string; code?: string }) {
+    return this.flow.verify(b.phone ?? b.phone_number ?? '', b.otp ?? b.code ?? '');
+  }
+
+  @Get('session')
+  session(@Query('phone') phone: string, @Headers('authorization') authorization?: string) {
+    return this.flow.session(phone, authorization);
+  }
+
+  @Post('language')
+  language(@Body() b: { language?: unknown }, @Headers('authorization') authorization?: string) {
+    return this.flow.language(b.language, authorization);
+  }
+
+  @Post('interest')
+  interest(@Body() b: { interested?: unknown }, @Headers('authorization') authorization?: string) {
+    return this.flow.interest(b.interested, authorization);
+  }
+
+  @Post('consent')
+  consent(@Body() b: { accepted?: unknown }, @Headers('authorization') authorization?: string) {
+    return this.flow.consent(b.accepted, authorization);
+  }
+
+  @Get('questions')
+  questions(@Headers('authorization') authorization?: string) {
+    return this.flow.questions(authorization);
+  }
+
+  @Post('submit')
+  submit(@Body() b: { answers?: unknown }, @Headers('authorization') authorization?: string) {
+    return this.flow.submit(b.answers, authorization);
+  }
+
+  @Get('all')
+  all() {
+    return this.flow.list();
+  }
+}

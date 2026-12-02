@@ -1,8 +1,20 @@
-import 'reflect-metadata';
+import { config } from 'dotenv';
+import * as fs from 'fs';
+import * as path from 'path';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import * as path from 'path';
-import * as dotenv from 'dotenv';
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
-async function bootstrap() { const app = await NestFactory.create(AppModule); app.enableCors({ origin: [/^http:\/\/(localhost|127\.0\.0\.1):3000$/], methods: ['GET','POST','OPTIONS'], allowedHeaders: ['Content-Type','Authorization'] }); await app.listen(Number(process.env.PORT || 8000), '127.0.0.1'); }
+
+const envPaths = [path.resolve(process.cwd(), '.env'), path.resolve(process.cwd(), '..', '.env')];
+const envPath = envPaths.find((candidate) => fs.existsSync(candidate));
+if (envPath) config({ path: envPath });
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  app.enableCors({
+    origin: [/^http:\/\/(localhost|127\.0\.0\.1):3000$/],
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
+  await app.listen(Number(process.env.PORT || 8000));
+}
 bootstrap();
