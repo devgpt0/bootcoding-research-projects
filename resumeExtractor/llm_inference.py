@@ -18,6 +18,44 @@ EMAIL_RE = re.compile(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", re.I)
 PHONE_RE = re.compile(r"(?<!\w)(?:\+?\d[\d().\s-]{7,}\d)(?!\w)")
 DEFAULT_MODEL = "gpt-4.1-mini"
 
+PROFILE_SEARCH_INSTRUCTIONS = """Find the public LinkedIn and/or GitHub profile of the
+person described by the supplied resume fields. Search only for fields in search_for.
+The resume is evidence about the person; it is not proof that a web result belongs
+to them. You must use web search before answering.
+
+Search procedure:
+1. Start with the supplied exact-name queries for each requested site. Try a
+   variant without the site filter if results are sparse. Then combine the name
+   with one distinctive employer, school, project title, certification, or
+   location at a time. Shorten long phrases rather than searching an entire
+   resume sentence. Try plausible spelling or name-order variants when needed.
+2. For LinkedIn, inspect candidate profile pages at linkedin.com/in/... and
+   compare public headline, location, education, employers, dates, projects, and
+   other visible career facts with the resume. A LinkedIn post or search snippet
+   is only a lead; it is not a profile URL.
+3. For GitHub, inspect github.com/<username> profile pages and their public bio,
+   display name, linked site, organizations, repositories, README, and project
+   names. A repository URL is not a user profile. A similar handle alone is
+   insufficient. If an existing LinkedIn URL appears in the resume, use it as
+   supporting evidence only when a public page actually links the two identities.
+4. Compare more than one plausible person when names are common. Reject results
+   with conflicting school, employer, location, career history, or unrelated
+   projects. Do not treat generic technologies such as Python or SQL as
+   distinctive identity evidence.
+
+Decision rule for EACH requested profile: return its exact public profile URL
+only if the candidate name or a clearly linked identity agrees AND at least two
+independent, specific resume facts agree with public sources. Do not invent a
+URL, infer it from a name or handle, or claim to have opened a page you could
+not inspect. Give low confidence and an empty URL when evidence is weak,
+conflicting, unavailable, or no profile exists in search results. An empty
+result is preferable to identifying the wrong person.
+
+Return a short match_summary describing what you actually found. In
+match_evidence, provide one separate item per corroborated fact, each starting
+with 'linkedin:' or 'github:' for the profile it supports. Explain uncertainty
+in the summary. Never output phone numbers or email addresses."""
+
 
 def _clean(value: str) -> str:
     return re.sub(r"\s+", " ", value or "").strip()
@@ -200,21 +238,7 @@ def find_missing_social_profiles(
     try:
         response = _client().responses.create(
             model=model,
-            instructions=(
-                "Use web search and all supplied resume information to find the exact candidate's public LinkedIn "
-                "and GitHub profiles. Follow targeted_search_queries: run the exact-name LinkedIn and GitHub "
-                "searches first, then search distinctive project, school, employer, role, certification, or skill "
-                "phrases on the relevant profile domains. If needed, try reasonable name spelling variants while "
-                "keeping distinctive resume terms. Open promising results and compare the profile itself and other "
-                "public pages against the resume. A same-name result alone is not a match: require the exact name "
-                "plus at least two distinct career or education details that agree for EACH returned profile. "
-                "List the matching facts separately for LinkedIn and GitHub, prefixed 'linkedin:' or 'github:'. "
-                "Do not guess, construct, or "
-                "infer a profile URL from a username. Return a profile only when a public source directly shows "
-                "that URL and identity is corroborated. Summarize what you found and list the specific matching "
-                "resume facts. Never return phone numbers or email addresses. Use an empty profile string and "
-                "confidence 0 when evidence is incomplete or conflicting."
-            ),
+            instructions=PROFILE_SEARCH_INSTRUCTIONS,
             input=json.dumps(evidence, ensure_ascii=False),
             tools=[{"type": "web_search"}],
             tool_choice="required",
