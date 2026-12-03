@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -14,7 +15,7 @@ import Database from 'better-sqlite3';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { WhatsAppService } from './whatsapp.service';
+import { WhatsAppError, WhatsAppService } from './whatsapp.service';
 
 type Stage = 'OTP_SENT' | 'INVITED' | 'LINK_SENT' | 'QUESTIONS' | 'ASSESSMENT' | 'DONE' | 'DECLINED';
 type Language = 'en' | 'hi';
@@ -46,6 +47,7 @@ export interface CandidateSession {
   consentGiven: boolean;
   assessmentAnswers: number[];
   score: number | null;
+  assessmentCode?: string;
 }
 
 const OTP_TTL_MS = 5 * 60 * 1000;
@@ -109,7 +111,8 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
         last_otp_at INTEGER NOT NULL,
         current_q INTEGER NOT NULL,
         answers_json TEXT NOT NULL,
-        created_at INTEGER NOT NULL
+        created_at INTEGER NOT NULL,
+        assessment_code TEXT
       )
     `);
 
@@ -123,6 +126,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       ['consent_given', 'INTEGER NOT NULL DEFAULT 0'],
       ["assessment_answers_json", "TEXT NOT NULL DEFAULT '[]'"],
       ['score', 'INTEGER'],
+      ['assessment_code', 'TEXT'],
     ];
     for (const [name, definition] of newColumns) {
       if (!existingColumns.has(name)) {
@@ -133,7 +137,10 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_candidate_flow_session_token
       ON candidate_flow_sessions(session_token_hash);
       CREATE UNIQUE INDEX IF NOT EXISTS idx_candidate_flow_link_token
-      ON candidate_flow_sessions(link_token_hash)
+      ON candidate_flow_sessions(link_token_hash);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_candidate_flow_assessment_code
+      ON candidate_flow_sessions(assessment_code)
+      WHERE assessment_code IS NOT NULL
     `);
   }
 
@@ -153,6 +160,43 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
   private newSessionToken() {
     return randomBytes(32).toString('base64url');
+  }
+
+  private newAssessmentCode() {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let code: string;
+    do {
+      code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
+    } while (this.db.prepare('SELECT 1 FROM candidate_flow_sessions WHERE assessment_code = ?').get(code));
+    return code;
+  }
+
+  private findByAssessmentCode(code: string) {
+    if (!/^[A-Z0-9]{8}$/.test(code)) throw new NotFoundException('Assessment not found');
+    const row = this.db.prepare(
+      'SELECT phone FROM candidate_flow_sessions WHERE assessment_code = ?',
+    ).get(code) as { phone: string } | undefined;
+    const session = row ? this.find(row.phone) : undefined;
+    if (!session) throw new NotFoundException('Assessment not found');
+    return session;
+  }
+
+  private companyName() {
+    return process.env.COMPANY_NAME?.trim() || 'Havet';
+  }
+
+  private assessmentBaseUrl() {
+    const base = process.env.ASSESSMENT_BASE_URL?.trim();
+    if (!base) throw new InternalServerErrorException('ASSESSMENT_BASE_URL is not configured');
+
+    try {
+      const url = new URL(base);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error();
+    } catch {
+      throw new InternalServerErrorException('ASSESSMENT_BASE_URL must be a valid HTTP or HTTPS URL');
+    }
+
+    return base.replace(/\/+$/, '');
   }
 
   private find(phone: string): CandidateSession | undefined {
@@ -177,6 +221,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
           consent_given: number;
           assessment_answers_json: string;
           score: number | null;
+          assessment_code: string | null;
         }
       | undefined;
     if (!row) return undefined;
@@ -200,6 +245,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       consentGiven: Boolean(row.consent_given),
       assessmentAnswers: JSON.parse(row.assessment_answers_json),
       score: row.score ?? null,
+      assessmentCode: row.assessment_code ?? undefined,
     };
   }
 
@@ -208,11 +254,13 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       INSERT INTO candidate_flow_sessions
         (phone, name, role, company, stage, otp_hash, otp_expires, otp_attempts,
          last_otp_at, current_q, answers_json, created_at, session_token_hash,
-         link_token_hash, language, interested, consent_given, assessment_answers_json, score)
+         link_token_hash, language, interested, consent_given, assessment_answers_json, score,
+         assessment_code)
       VALUES
         (@phone, @name, @role, @company, @stage, @otpHash, @otpExpires, @otpAttempts,
          @lastOtpAt, @currentQ, @answers, @createdAt, @sessionTokenHash,
-         @linkTokenHash, @language, @interested, @consentGiven, @assessmentAnswers, @score)
+         @linkTokenHash, @language, @interested, @consentGiven, @assessmentAnswers, @score,
+         @assessmentCode)
       ON CONFLICT(phone) DO UPDATE SET
         name = excluded.name,
         role = excluded.role,
@@ -231,7 +279,8 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
         interested = excluded.interested,
         consent_given = excluded.consent_given,
         assessment_answers_json = excluded.assessment_answers_json,
-        score = excluded.score
+        score = excluded.score,
+        assessment_code = excluded.assessment_code
     `).run({
       phone: s.phone,
       name: s.name,
@@ -252,6 +301,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       consentGiven: Number(s.consentGiven),
       assessmentAnswers: JSON.stringify(s.assessmentAnswers),
       score: s.score,
+      assessmentCode: s.assessmentCode ?? null,
     });
   }
 
@@ -311,17 +361,23 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(`Invalid code. ${MAX_ATTEMPTS - session.otpAttempts} attempts left`);
     }
 
-    const sessionToken = this.newSessionToken();
-    session.stage = 'INVITED';
-    session.otpHash = undefined;
-    session.otpExpires = undefined;
-    session.sessionTokenHash = this.hashSessionToken(sessionToken);
-    session.linkTokenHash = undefined;
-    this.save(session);
+    const inviteButtonTemplate = process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE?.trim();
+    const inviteTemplate = process.env.WHATSAPP_INVITE_TEMPLATE?.trim();
+    if (!inviteButtonTemplate && !inviteTemplate) {
+      throw new BadGatewayException('WhatsApp invitation template is not configured');
+    }
 
+    const sessionToken = this.newSessionToken();
     try {
-      const inviteTemplate = process.env.WHATSAPP_INVITE_TEMPLATE?.trim();
-      if (inviteTemplate) {
+      if (inviteButtonTemplate) {
+        await this.wa.sendInviteButtonTemplate(
+          phone,
+          session.name,
+          'Record',
+          inviteButtonTemplate,
+          process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
+        );
+      } else if (inviteTemplate) {
         await this.wa.sendInviteTemplate(
           phone,
           session.name,
@@ -329,19 +385,21 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
           process.env.WHATSAPP_INVITE_TEMPLATE_LANG?.trim() || 'en_US',
         );
       } else {
-        await this.wa.sendButtons(
-          phone,
-          `Hello ${session.name}, ${session.company} has invited you to complete a skill verification as part of your job application.`,
-          [
-            { id: 'interested', title: "Yes, I'm Interested" },
-            { id: 'not_now', title: 'No, Not now' },
-          ],
-        );
+        throw new BadGatewayException('WhatsApp invitation template is not configured');
       }
     } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new BadGatewayException('WhatsApp error: ' + detail);
+      const code = error instanceof WhatsAppError ? error.code : undefined;
+      throw new BadGatewayException(
+        `Could not send WhatsApp invitation template${code ? ` (Meta error ${code})` : ''}. Please check the template configuration and try again.`,
+      );
     }
+
+    session.stage = 'INVITED';
+    session.otpHash = undefined;
+    session.otpExpires = undefined;
+    session.sessionTokenHash = this.hashSessionToken(sessionToken);
+    session.linkTokenHash = undefined;
+    this.save(session);
     return { verified: true, stage: session.stage, session_token: sessionToken };
   }
 
@@ -350,59 +408,140 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     return `${base}/?token=${encodeURIComponent(token)}`;
   }
 
-  private async sendAssessmentLink(session: CandidateSession, to: string, token: string) {
-    const url = this.frontendUrl(token);
-    const questions = QUESTIONS.map((question, index) => {
-      const options = question.options
-        .map((option, optionIndex) => `${String.fromCharCode(65 + optionIndex)}. ${option}`)
-        .join('\n');
-      return `${index + 1}. ${question.prompt}\n${options}`;
-    }).join('\n\n');
-    const message = [
-      'Great, thanks for confirming!',
-      '',
-      `${session.company} would like you to do a quick skill check for the ${session.role} role.`,
-      '',
-      'It takes about 5-10 minutes; choose the best option for each question.',
-      '',
-      'Here are the assessment questions:',
-      '',
-      questions,
-      '',
-      `Tap here to begin: ${url}`,
-      '',
-      'Thanks!',
-    ].join('\n');
-    return this.wa.sendText(to, message);
-  }
-
   async handleIncoming(from: string, msg: { type: string; text?: string; buttonId?: string }) {
     const session = this.find(this.wa.normalizePhone(from));
-    if (!session || session.stage !== 'INVITED') return;
+    if (!session) return;
 
-    const reply = (msg.type === 'button' ? msg.buttonId : msg.text)?.trim().toLowerCase();
-    if (reply === 'not_now' || reply === 'no' || reply === 'no, not now') {
-      session.stage = 'DECLINED';
-      session.interested = false;
+    if (session.stage === 'INVITED') {
+      if (msg.type === 'text' && msg.text?.trim()) {
+        return this.wa.sendButtons(
+          from,
+          `Hello ${session.name}, Record has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
+          [
+            { id: 'interested', title: "Yes, I'm Interested" },
+            { id: 'not_now', title: 'No, Not now' },
+          ],
+        );
+      }
+
+      if (msg.type !== 'button') return;
+      if (msg.buttonId === 'not_now') {
+        session.stage = 'DECLINED';
+        session.interested = false;
+        this.save(session);
+        return this.wa.sendText(from, 'No problem. Thanks for letting us know. We wish you the best with your job search.');
+      }
+      if (msg.buttonId !== 'interested') return;
+
+      const baseUrl = this.assessmentBaseUrl();
+      const code = this.newAssessmentCode();
+      const companyName = this.companyName();
+      session.stage = 'QUESTIONS';
+      session.interested = true;
+      session.currentQ = 0;
+      session.answers = [];
+      session.assessmentCode = code;
       this.save(session);
-      return this.wa.sendText(from, 'No problem. You can complete the verification whenever you are ready. Thanks!');
-    }
-    if (reply !== 'interested' && reply !== 'yes' && reply !== "yes, i'm interested") return;
 
-    const linkToken = this.newSessionToken();
-    session.stage = 'LINK_SENT';
-    session.interested = true;
-    session.linkTokenHash = this.hashSessionToken(linkToken);
+      const message = [
+        'Great, thanks for confirming!',
+        '',
+        `${companyName} would like you to do a quick skill check for the ${session.role} role.`,
+        '',
+        'It takes about 5-10 minutes; just answer a few questions in your own words.',
+        '',
+        `Tap here to begin: ${baseUrl}/${code}`,
+        '',
+        'Thanks!',
+      ].join('\n');
+
+      try {
+        return await this.wa.sendText(from, message);
+      } catch (error) {
+        session.stage = 'INVITED';
+        session.interested = null;
+        session.assessmentCode = undefined;
+        session.answers = [];
+        session.currentQ = 0;
+        this.save(session);
+        throw error;
+      }
+    }
+
+    return;
+  }
+
+  getAssessment(code: string) {
+    const session = this.findByAssessmentCode(code);
+    if (session.stage === 'DONE') throw new GoneException('Assessment has already been submitted');
+
+    return {
+      name: session.name,
+      role: session.role,
+      company: this.companyName(),
+      questions: QUESTIONS.map(({ id, prompt, options }) => ({ id, prompt, options })),
+      answers: session.answers,
+      stage: session.stage,
+    };
+  }
+
+  saveAssessmentAnswer(code: string, indexValue: unknown, answerValue: unknown) {
+    const session = this.findByAssessmentCode(code);
+    if (session.stage === 'DONE') throw new GoneException('Assessment has already been submitted');
+    if (session.stage !== 'QUESTIONS') {
+      throw new ConflictException('Assessment is not accepting answers in this stage');
+    }
+    if (
+      typeof indexValue !== 'number' ||
+      !Number.isInteger(indexValue) ||
+      indexValue < 1 ||
+      indexValue > QUESTIONS.length
+    ) {
+      throw new BadRequestException(`index must be a question number from 1 to ${QUESTIONS.length}`);
+    }
+    if (typeof answerValue !== 'string') throw new BadRequestException('answer must be text');
+    const answer = answerValue.trim();
+    if (!answer) throw new BadRequestException('answer cannot be empty');
+    if (answer.length > 2000) throw new BadRequestException('answer must be at most 2000 characters');
+
+    if (indexValue > session.answers.length + 1) {
+      throw new ConflictException('Answer the questions in order');
+    }
+
+    const answerIndex = indexValue - 1;
+    const savedAnswer = { question: QUESTIONS[answerIndex].prompt, answer };
+    if (answerIndex < session.answers.length) {
+      session.answers[answerIndex] = savedAnswer;
+    } else {
+      session.answers.push(savedAnswer);
+    }
+    session.currentQ = session.answers.length;
     this.save(session);
-    try {
-      await this.sendAssessmentLink(session, from, linkToken);
-    } catch (error) {
-      session.stage = 'INVITED';
-      session.interested = null;
-      session.linkTokenHash = undefined;
-      this.save(session);
-      throw error;
+    return { savedCount: session.answers.length };
+  }
+
+  async submitAssessment(code: string) {
+    const session = this.findByAssessmentCode(code);
+    if (session.stage === 'DONE') throw new GoneException('Assessment has already been submitted');
+    if (session.stage !== 'QUESTIONS') {
+      throw new ConflictException('Assessment cannot be submitted in this stage');
     }
+    if (session.answers.length !== QUESTIONS.length) {
+      throw new BadRequestException(`Answer all ${QUESTIONS.length} questions before submitting`);
+    }
+
+    try {
+      await this.wa.sendText(
+        session.phone,
+        `Thank you ${session.name}! Your responses have been submitted. The ${this.companyName()} team will get back to you soon.`,
+      );
+    } catch {
+      throw new BadGatewayException('Assessment could not be submitted because the WhatsApp thank-you message failed');
+    }
+
+    session.stage = 'DONE';
+    this.save(session);
+    return { stage: session.stage, savedCount: session.answers.length };
   }
 
   private bearerToken(authorization?: string) {
@@ -556,6 +695,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       otpExpires,
       sessionTokenHash,
       linkTokenHash,
+      assessmentCode,
       ...safe
     } = session;
     return {
@@ -570,7 +710,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     const rows = this.db.prepare('SELECT phone FROM candidate_flow_sessions ORDER BY created_at').all() as Array<{ phone: string }>;
     return rows.map(({ phone }) => {
       const session = this.find(phone)!;
-      const { otpHash, otpExpires, sessionTokenHash, linkTokenHash, ...safe } = session;
+      const { otpHash, otpExpires, sessionTokenHash, linkTokenHash, assessmentCode, ...safe } = session;
       return safe;
     });
   }

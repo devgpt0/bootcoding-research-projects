@@ -1,0 +1,33 @@
+{
+  "id": "d4a9ca56-6996-49d9-87d8-ff72d7436949",
+  "role": "Warehouse Associate",
+  "location": "Pune",
+  "lang": "en",
+  "consentAt": "2026-12-02T10:57:23.874Z",
+  "receivedAt": "2026-12-02T10:58:56.016Z",
+  "answers": {
+    "fullName": {
+      "at": 1796209061629
+    },
+    "experience": {
+      "at": 1796209071566
+    },
+    "location": {
+      "at": 1796209077423,
+      "text": "yes"
+    },
+    "roleQuestion1": {
+      "at": 1796209092272
+    },
+    "roleQuestion2": {
+      "at": 1796209102312
+    }
+  },
+  "voiceFiles": [
+    "voice-fullName.webm",
+    "voice-experience.webm",
+    "voice-roleQuestion1.webm",
+    "voice-roleQuestion2.webm"
+  ],
+  "score": {}
+}

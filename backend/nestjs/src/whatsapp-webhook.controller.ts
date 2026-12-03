@@ -46,11 +46,18 @@ export class WhatsAppWebhookController {
         for (const m of change.value?.messages || []) {
           const msg =
             m.type === 'interactive'
-              ? { type: 'button', buttonId: m.interactive?.button_reply?.id }
+              ? {
+                  type: 'button',
+                  buttonId:
+                    this.quickReplyId(m.interactive?.button_reply?.id) ||
+                    this.quickReplyId(m.interactive?.button_reply?.title),
+                }
               : m.type === 'button'
               ? {
                   type: 'button',
-                  buttonId: m.button?.payload || this.quickReplyId(m.button?.text),
+                  buttonId:
+                    this.quickReplyId(m.button?.payload) ||
+                    this.quickReplyId(m.button?.text),
                 }
               : m.type === 'text'
               ? { type: 'text', text: m.text?.body }
@@ -71,8 +78,14 @@ export class WhatsAppWebhookController {
 
   private quickReplyId(text?: string) {
     const normalized = text?.trim().toLowerCase();
-    if (normalized === "yes, i'm interested") return 'interested';
-    if (normalized === 'no, not now') return 'not_now';
+    if (normalized === 'interested' || /^yes\b/.test(normalized || '')) return 'interested';
+    if (
+      normalized === 'not_now' ||
+      /^no\b/.test(normalized || '') ||
+      /^not (now|interested)\b/.test(normalized || '')
+    ) {
+      return 'not_now';
+    }
     return undefined;
   }
 

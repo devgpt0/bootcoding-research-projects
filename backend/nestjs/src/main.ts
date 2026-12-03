@@ -11,7 +11,10 @@ if (envPath) config({ path: envPath });
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
   app.enableCors({
-    origin: [/^http:\/\/(localhost|127\.0\.0\.1):3000$/],
+    origin: [
+      /^http:\/\/(localhost|127\.0\.0\.1):(3000|3001)$/,
+      /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}:(3000|3001)$/,
+    ],
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   });

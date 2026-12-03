@@ -59,7 +59,7 @@ export default function Home() {
 				</section>
 			</main>
 
-			<footer>© 2026 Havet AI Pvt. Ltd. Prototype: any six digits will verify.</footer>
+			<footer>© 2026 Havet AI Pvt. Ltd. Verify your number through WhatsApp.</footer>
 		</div>
 	);
 }

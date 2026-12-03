@@ -39,7 +39,9 @@ export class WhatsAppService {
     if (!res.ok) {
       const code = data?.error?.code;
       const message = data?.error?.message || 'WhatsApp send failed';
-      this.log.error(`WhatsApp API error ${code ?? 'unknown'} for ${this.maskPhone(body.to)}`);
+      this.log.error(
+        `WhatsApp send failed: messageId=unknown to=${this.maskPhone(body.to)} errorCode=${code ?? 'unknown'}`,
+      );
       throw new WhatsAppError(code, message);
     }
     const messages = Array.isArray(data?.messages) ? data.messages : [];
@@ -99,7 +101,39 @@ export class WhatsAppService {
         name,
         language: { code: language },
         components: [
-          { type: 'body', parameters: [{ type: 'text', text: candidateName }] },
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: candidateName },
+              { type: 'text', text: 'just reply START to this message' },
+            ],
+          },
+        ],
+      },
+    });
+  }
+
+  sendInviteButtonTemplate(
+    to: string,
+    candidateName: string,
+    companyName: string,
+    name: string,
+    language: string,
+  ) {
+    return this.post({
+      to,
+      type: 'template',
+      template: {
+        name,
+        language: { code: language },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: candidateName },
+              { type: 'text', text: companyName },
+            ],
+          },
           {
             type: 'button',
             sub_type: 'quick_reply',

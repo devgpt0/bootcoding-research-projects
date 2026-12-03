@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
 import { CandidateFlowService } from './candidate-flow.service';
 
 @Controller('candidate-flow')
@@ -13,6 +13,21 @@ export class CandidateFlowController {
   @Post('verify')
   verify(@Body() b: { phone?: string; phone_number?: string; otp?: string; code?: string }) {
     return this.flow.verify(b.phone ?? b.phone_number ?? '', b.otp ?? b.code ?? '');
+  }
+
+  @Get('assessment/:code')
+  assessment(@Param('code') code: string) {
+    return this.flow.getAssessment(code);
+  }
+
+  @Post('assessment/:code/answer')
+  assessmentAnswer(@Param('code') code: string, @Body() b: { index?: unknown; answer?: unknown }) {
+    return this.flow.saveAssessmentAnswer(code, b.index, b.answer);
+  }
+
+  @Post('assessment/:code/submit')
+  submitAssessment(@Param('code') code: string) {
+    return this.flow.submitAssessment(code);
   }
 
   @Get('session')
