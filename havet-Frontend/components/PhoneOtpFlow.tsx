@@ -103,13 +103,13 @@ export default function PhoneOtpFlow() {
       {view === "phone" && (
         <section className="view on" aria-labelledby="hint">
           <form className={`phone${phoneErr ? " bad" : ""}`} onSubmit={sendCode} noValidate>
-            <select value={cc} onChange={(e) => setCc(e.target.value)} aria-label="Country code">
+            <select suppressHydrationWarning value={cc} onChange={(e) => setCc(e.target.value)} aria-label="Country code">
               {COUNTRIES.map((c) => (
                 <option key={c.code} value={c.code}>{c.flag} {c.code}</option>
               ))}
             </select>
             <input
-              type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={14}
+              suppressHydrationWarning type="tel" inputMode="numeric" autoComplete="tel-national" maxLength={14}
               placeholder="WhatsApp number" aria-label="Mobile number" value={num}
               onChange={(e) => { setNum(e.target.value.replace(/[^\d ]/g, "")); setPhoneErr(""); }}
             />

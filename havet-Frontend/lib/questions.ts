@@ -3,6 +3,7 @@ import type { Key } from "./i18n";
 export type Answer = {
   at: number;
   text?: string;
+  duration?: number;
   counts?: Record<string, number>;
   /** Browser only. Uploaded as a separate file, never saved in localStorage. */
   audio?: Blob;

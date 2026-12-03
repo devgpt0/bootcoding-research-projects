@@ -8,14 +8,11 @@ import { loadLang, loadSession, newSession, saveLang, saveSession, type Session 
 import Composer from "./Composer";
 import Icon from "./Icon";
 import Sheet from "./Sheet";
-import { VoicePlayer } from "./Voice";
 
 const TYPING_MS = 450;
 const plain = (text: string) => text.replaceAll("**", "");
-const ENGLISH_LANGUAGE_NAMES: Record<string, string> = {
-  en: "English", hi: "Hindi", mr: "Marathi", bn: "Bengali",
-  ta: "Tamil", te: "Telugu", kn: "Kannada", ur: "Urdu",
-};
+const ENGLISH_LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", mr: "Marathi" };
+const fallbackVoiceCache = new Map<string, SpeechSynthesisVoice>();
 
 /** Turns **bold** into <strong>. No HTML is ever injected. */
 const rich = (text: string) =>
@@ -40,10 +37,10 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   const spokenLanguageConfirmation = useRef("");
   const spokenCompletion = useRef(false);
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const speak = useSpeech(lang.tag);
+  const speak = useSpeech(lang.code, lang.tag);
 
   const translate = translator(dict);
-  const t: T = (key, vars) => translate(key, { company: COMPANY, role: INTERVIEW.role, ...vars });
+  const t: T = (key, vars) => translate(key, { company: COMPANY, role: dict.role ?? INTERVIEW.role, ...vars });
 
   async function changeLang(code: string, remember = true) {
     const next = findLanguage(code) ?? LANGUAGES[0];
@@ -63,9 +60,13 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
 
   // First visit: ?lang=hi in the link, then the saved choice, then the phone's language.
   useEffect(() => {
-    const fromLink = findLanguage(new URLSearchParams(location.search).get("lang"));
-    const fromPhone = navigator.languages.map(findLanguage).find(Boolean);
-    const first = fromLink ?? findLanguage(loadLang()) ?? fromPhone ?? LANGUAGES[0];
+    const supported = (candidate: ReturnType<typeof findLanguage>) =>
+      candidate && ENGLISH_LANGUAGE_NAMES[candidate.code] ? candidate : undefined;
+    const fromLink = supported(findLanguage(new URLSearchParams(location.search).get("lang")));
+    const fromPhone = navigator.languages.map((locale) => supported(findLanguage(locale))).find(Boolean);
+    // A fresh OTP interview must show the welcome and language-selection screens
+    // in English. Change language only after the candidate explicitly selects it.
+    const first = startFresh ? LANGUAGES[0] : fromLink ?? supported(findLanguage(loadLang())) ?? fromPhone ?? LANGUAGES[0];
     changeLang(first.code, false).finally(() => {
       if (startFresh) {
         setSession(newSession());
@@ -183,8 +184,8 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
 
   const questionText = (q: Question) => t(q.prompt, {
     location: INTERVIEW.location,
-    question1: INTERVIEW.roleQuestions[0],
-    question2: INTERVIEW.roleQuestions[1],
+    question1: INTERVIEW.roleQuestions[lang.code as keyof typeof INTERVIEW.roleQuestions]?.[0] ?? INTERVIEW.roleQuestions.en[0],
+    question2: INTERVIEW.roleQuestions[lang.code as keyof typeof INTERVIEW.roleQuestions]?.[1] ?? INTERVIEW.roleQuestions.en[1],
   });
 
   useEffect(() => {
@@ -228,7 +229,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
 
   const languageGrid = (
     <div className="langs">
-      {LANGUAGES.map((l) => (
+      {LANGUAGES.filter((l) => ENGLISH_LANGUAGE_NAMES[l.code]).map((l) => (
         <button key={l.code} lang={l.code} className="lang" aria-pressed={l.code === lang.code}
           onClick={() => { speak.stop(); changeLang(l.code); setSheet(null); }}>
           {l.name}
@@ -311,7 +312,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
             )}
             {typing ? <Dots /> : activeQuestion ? ask(activeQuestion) : review ? (
               bubble("review", t("reviewPrompt"), (
-                <ReviewAnswers answers={answers} t={t} onEdit={editAnswer} />
+                <ReviewAnswers answers={answers} t={t} locale={lang.tag} onEdit={editAnswer} />
               ))
             ) : bubble("review", t("reviewPrompt"))}
           </>
@@ -322,7 +323,8 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
       {session && !done && started && !typing && (
         <footer className="tray">
           {activeQuestion ? (
-            <Composer key={activeQuestion.id} q={activeQuestion} t={t} onAnswer={(a) => answer(activeQuestion, a)} />
+            <Composer key={activeQuestion.id} q={activeQuestion} t={t} locale={lang.tag}
+              onAnswer={(a) => answer(activeQuestion, a)} />
           ) : (
             <>
               {sendError && <p className="error" role="alert">{t("errSend")}</p>}
@@ -391,7 +393,7 @@ function LanguageScreen({ t, onSelect }: { t: T; onSelect: (code: string) => voi
     <section className="language-screen">
       <Incoming text={t("languageQuestion")} />
       <div className="language-options">
-        {LANGUAGES.map((item) => (
+        {LANGUAGES.filter((item) => ENGLISH_LANGUAGE_NAMES[item.code]).map((item) => (
           <button key={item.code} className="language-option" lang={item.code} type="button"
             onClick={() => onSelect(item.code)}>
             <span className="language-symbol" aria-hidden="true">{item.name.slice(0, 1)}</span>
@@ -442,9 +444,10 @@ function VoiceCheckScreen({ language, englishLanguage, t, onPlaySound, onConfirm
   );
 }
 
-function ReviewAnswers({ answers, t, onEdit }: {
+function ReviewAnswers({ answers, t, locale, onEdit }: {
   answers: Record<string, Answer>;
   t: T;
+  locale: string;
   onEdit: (q: Question) => void;
 }) {
   return (
@@ -461,10 +464,12 @@ function ReviewAnswers({ answers, t, onEdit }: {
                 onClick={() => onEdit(q)}>{t("edit")}</button>
             </div>
             {answer?.audio ? (
-              <>
-                <p className="review-audio-label">{t("voice")}</p>
-                <VoicePlayer blob={answer.audio} label={t("voice")} />
-              </>
+              <RecordedVoiceAnswer
+                blob={answer.audio}
+                duration={answer.duration ?? 0}
+                transcript={q.id === "fullName" || q.id === "experience" ? answer.text : undefined}
+                t={t}
+              />
             ) : (
               <div className="review-value">{option ? t(option.label) : answer?.text}</div>
             )}
@@ -478,7 +483,8 @@ function ReviewAnswers({ answers, t, onEdit }: {
 function Reply({ q, a, t, locale }: { q: Question; a: Answer; t: T; locale: string }) {
   let body: ReactNode = a.text;
   if (a.audio) {
-    body = <VoicePlayer blob={a.audio} label={t("voice")} />;
+    const transcript = (q.id === "fullName" || q.id === "experience") ? a.text?.trim() : undefined;
+    body = <RecordedVoiceAnswer blob={a.audio} transcript={transcript} duration={a.duration ?? 0} t={t} locale={locale} />;
   } else if (q.type === "choice") {
     const option = q.options.find((o) => o.id === a.text);
     body = option && `${option.icon} ${t(option.label)}`;
@@ -494,6 +500,53 @@ function Reply({ q, a, t, locale }: { q: Question; a: Answer; t: T; locale: stri
   );
 }
 
+function RecordedVoiceAnswer({ blob, transcript, duration, t, locale }: {
+  blob: Blob;
+  transcript?: string;
+  duration: number;
+  t: T;
+  locale?: string;
+}) {
+  const audio = useRef<HTMLAudioElement>(null);
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    const url = URL.createObjectURL(blob);
+    if (audio.current) audio.current.src = url;
+    return () => {
+      audio.current?.pause();
+      URL.revokeObjectURL(url);
+    };
+  }, [blob]);
+
+  const time = `${String(Math.floor(duration / 60)).padStart(2, "0")}:${String(duration % 60).padStart(2, "0")}`;
+  const toggle = () => {
+    const player = audio.current;
+    if (!player) return;
+    if (player.paused) {
+      void player.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+    } else {
+      player.pause();
+      setPlaying(false);
+    }
+  };
+
+  return (
+    <div className="recorded-answer">
+      {transcript && <p className="answer-transcript transcript-short" lang={locale} dir="auto">{transcript}</p>}
+      <div className="voice-answer-card">
+        <button type="button" className="voice-answer-mic" aria-label={t(playing ? "pauseRecording" : "playRecording")}
+          onClick={toggle}><Icon name="mic" size={21} /></button>
+        <span className="voice-answer-details">
+          <b>{t("voiceAnswer")}</b>
+          <small>{time}</small>
+        </span>
+      </div>
+      <audio ref={audio} className="audio-source" onEnded={() => setPlaying(false)} />
+    </div>
+  );
+}
+
 const Dots = () => <div className="in dots" aria-hidden="true"><i /><i /><i /></div>;
 
 const Verified = () => (
@@ -503,40 +556,98 @@ const Verified = () => (
   </svg>
 );
 
-/** Read-aloud using the phone's own voices. Hidden if it has none for this language. */
-function useSpeech(tag: string) {
-  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+/** Centralized server TTS prevents device voices from changing gender/language. */
+function useSpeech(language: string, tag: string) {
+  const [available] = useState(() => typeof Audio !== "undefined" || typeof speechSynthesis !== "undefined");
+  const request = useRef<AbortController | null>(null);
+  const player = useRef<HTMLAudioElement | null>(null);
+  const objectUrl = useRef<string | null>(null);
+  const languageRef = useRef(language);
+  languageRef.current = language;
 
-  useEffect(() => {
-    const synth = window.speechSynthesis;
-    if (!synth) return;
-    const refresh = () => setVoices(synth.getVoices());
-    refresh();
-    synth.addEventListener?.("voiceschanged", refresh);
-    return () => {
-      synth.removeEventListener?.("voiceschanged", refresh);
-      synth.cancel();
-    };
+  useEffect(() => () => {
+    request.current?.abort();
+    player.current?.pause();
+    if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
   }, []);
 
-  const base = tag.split("-")[0];
-  const code = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-"); // Android uses hi_IN
-  const voice = voices.find((v) => code(v) === tag)
-    ?? voices.find((v) => code(v).split("-")[0] === base)
-    ?? voices.find((v) => v.default)
-    ?? voices[0];
-
   return {
-    available: !!voice,
-    stop: () => window.speechSynthesis?.cancel(),
+    available,
+    stop: () => {
+      request.current?.abort();
+      request.current = null;
+      player.current?.pause();
+      player.current = null;
+      window.speechSynthesis?.cancel();
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+      objectUrl.current = null;
+    },
     say: (text: string) => {
-      if (!voice) return;
-      const speech = new SpeechSynthesisUtterance(text);
-      speech.voice = voice;
-      speech.lang = voice.lang;
-      speech.rate = 0.9;
-      window.speechSynthesis.cancel();
-      window.speechSynthesis.speak(speech);
+      request.current?.abort();
+      player.current?.pause();
+      if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+      const controller = new AbortController();
+      request.current = controller;
+      void fetch("/api/speech", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text, lang: languageRef.current, locale: tag }),
+        signal: controller.signal,
+      }).then(async (response) => {
+        if (!response.ok) throw new Error("Speech generation failed");
+        const payload = await response.json() as { audio: string };
+        if (controller.signal.aborted) return;
+        const binary = atob(payload.audio);
+        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+        const url = URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }));
+        objectUrl.current = url;
+        const audio = new Audio(url);
+        player.current = audio;
+        audio.onended = () => {
+          if (objectUrl.current === url) URL.revokeObjectURL(url);
+          if (player.current === audio) player.current = null;
+        };
+        await audio.play();
+      }).catch(async () => {
+        if (controller.signal.aborted) return;
+        // Use only an explicitly feminine-named voice when the server TTS quota
+        // or network is unavailable. Google Marathi/Hindi voices and common
+        // feminine Indian voice names are included; never use a male default.
+        const synth = window.speechSynthesis;
+        if (!synth) return;
+        let voices = synth.getVoices();
+        if (!voices.length) {
+          voices = await new Promise<SpeechSynthesisVoice[]>((resolve) => {
+            const timer = window.setTimeout(() => resolve(synth.getVoices()), 1200);
+            synth.addEventListener("voiceschanged", () => {
+              window.clearTimeout(timer);
+              resolve(synth.getVoices());
+            }, { once: true });
+          });
+        }
+        const base = tag.split("-")[0].toLowerCase();
+        const femaleName: Record<string, RegExp> = {
+          en: /female|woman|zira|samantha|jenny|aria|susan|sara|karen|victoria|ava|allison/i,
+          hi: /female|woman|heera|kalpana|swara|aditi|veena|priya|lekha|neerja|google/i,
+          mr: /female|woman|aarohi|anagha|sayali|gauri|mrunal|vaishali|shreya|sneha|google/i,
+        };
+        const feminine = femaleName[base] ?? /female|woman/i;
+        let voice = fallbackVoiceCache.get(base);
+        if (!voice) {
+          const normalizedTag = tag.toLowerCase().replace("_", "-");
+          const matching = voices.filter((item) => item.lang.toLowerCase().replace("_", "-").split("-")[0] === base);
+          voice = matching.find((item) => item.lang.toLowerCase().replace("_", "-") === normalizedTag && feminine.test(item.name))
+            ?? matching.find((item) => feminine.test(item.name));
+          if (voice) fallbackVoiceCache.set(base, voice);
+        }
+        if (!voice) return;
+        synth.cancel();
+        const speech = new SpeechSynthesisUtterance(text);
+        speech.voice = voice;
+        speech.lang = tag;
+        speech.rate = 0.9;
+        synth.speak(speech);
+      });
     },
   };
 }

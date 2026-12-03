@@ -5,9 +5,9 @@ import type { Answer, Question } from "@/lib/questions";
 import Icon from "./Icon";
 import { useRecorder, VoiceBar } from "./Voice";
 
-type Props = { q: Question; t: T; onAnswer: (a: Omit<Answer, "at">) => void };
+type Props = { q: Question; t: T; locale: string; onAnswer: (a: Omit<Answer, "at">) => void };
 
-export default function Composer({ q, t, onAnswer }: Props) {
+export default function Composer({ q, t, locale, onAnswer }: Props) {
   if (q.type === "choice") {
     return (
       <div className="choices">
@@ -20,14 +20,21 @@ export default function Composer({ q, t, onAnswer }: Props) {
     );
   }
 
-  return <VoiceInput t={t} onAnswer={onAnswer} />;
+  return <VoiceInput q={q} t={t} locale={locale} onAnswer={onAnswer} />;
 }
 
-function VoiceInput({ t, onAnswer }: Pick<Props, "t" | "onAnswer">) {
-  const rec = useRecorder();
+function VoiceInput({ q, t, locale, onAnswer }: Pick<Props, "q" | "t" | "locale" | "onAnswer">) {
+  const showTranscript = q.id === "fullName" || q.id === "experience";
+  // Recognition follows the selected UI language for every spoken answer. Long
+  // scenario answers remain audio-only in the saved interview, as before.
+  const rec = useRecorder(locale, true);
 
   if (rec.status === "recording" || rec.blob) {
-    return <VoiceBar rec={rec} t={t} onSend={(audio) => onAnswer({ audio })} />;
+    return <VoiceBar rec={rec} t={t} onSend={(audio, transcript, duration) => onAnswer({
+      audio,
+      duration,
+      ...(showTranscript && transcript ? { text: transcript } : {}),
+    })} />;
   }
 
   return (

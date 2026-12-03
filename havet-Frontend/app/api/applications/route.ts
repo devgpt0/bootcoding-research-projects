@@ -32,6 +32,8 @@ export async function POST(request: Request) {
   if (typeof id !== "string" || !UUID.test(id)) return fail(400, "bad_id");
   if (typeof consentAt !== "number" || !Number.isFinite(consentAt)) return fail(400, "no_consent");
   if (!answers || typeof answers !== "object") return fail(400, "no_answers");
+  const language = findLanguage(typeof lang === "string" ? lang : "");
+  if (!language || !["en", "hi", "mr"].includes(language.code)) return fail(400, "unsupported_language");
 
   const voices: { questionId: string; ext: string; bytes: Uint8Array }[] = [];
   for (const q of QUESTIONS) {
@@ -52,6 +54,9 @@ export async function POST(request: Request) {
     if (!isValid(q, a, hasAudio)) return fail(400, `invalid_${q.id}`);
     clean[q.id] = { at: Number(a.at) || 0 };
     if (a.text) clean[q.id].text = a.text.trim();
+    if (typeof a.duration === "number" && Number.isFinite(a.duration)) {
+      clean[q.id].duration = Math.max(0, Math.floor(a.duration));
+    }
   }
 
   try {
@@ -61,7 +66,9 @@ export async function POST(request: Request) {
         id,
         role: INTERVIEW.role,
         location: INTERVIEW.location,
-        lang: findLanguage(typeof lang === "string" ? lang : "")?.code ?? "en",
+        lang: language.code,
+        speechLocale: language.tag,
+        assistantVoice: "Kore",
         consentAt: new Date(Math.min(Math.max(consentAt, 0), Date.now())).toISOString(),
         receivedAt: new Date().toISOString(),
         answers: clean,
