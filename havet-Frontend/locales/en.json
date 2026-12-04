@@ -1,3 +1,4 @@
+
 {
   "subtitle": "Voice interview",
   "interviewSubtitle": "Voice interview",
@@ -52,6 +53,8 @@
   "qLocation": "The job is based in **{location}**. Are you comfortable working at this location?",
   "qRole1": "{question1}",
   "qRole2": "{question2}",
+  "roleQuestion1": "How would you make sure several orders are packed accurately when you are working under time pressure?",
+  "roleQuestion2": "What would you do if you found a damaged product while preparing an order?",
   "yes": "Yes",
   "no": "No",
   "qShift": "Which **shift** can you work?",
