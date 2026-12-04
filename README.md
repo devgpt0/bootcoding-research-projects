@@ -1,6 +1,6 @@
 # Candidate WhatsApp assessment: Next.js + NestJS + Meta Cloud API
 
-The candidate experience is the Next.js app in `frontend/whatsapp-web`. The API is NestJS in `backend/nestjs`. Candidate OTP generation and verification run in NestJS; Meta WhatsApp Cloud API sends the OTP using an approved Authentication template.
+The candidate experience is the Next.js app in `havet-Frontend`. The API is NestJS in `backend/nestjs`. Candidate OTP generation and verification run in NestJS; Meta WhatsApp Cloud API sends the OTP using an approved Authentication template.
 
 ## Meta setup
 
@@ -8,37 +8,43 @@ The candidate experience is the Next.js app in `frontend/whatsapp-web`. The API 
 2. In WhatsApp ? API Setup, copy the temporary access token and the **Phone number ID** (not the displayed phone number) into `backend/nestjs/.env` using `.env.example`.
 3. Add and verify your own WhatsApp number as a test recipient in the Meta setup.
 4. Use an approved Authentication template (default name `verification_code`, language `en_US`) for the OTP. Meta's authentication template needs an OTP body parameter and copy-code button.
-5. For assessment-link delivery, create/approve a Utility template named `candidate_assessment` with body variables `{{1}}` (candidate name) and `{{2}}` (assessment link).
+5. For the invitation, use the active Utility template `candidate_invite` with body variables `{{1}}` (candidate name) and `{{2}}` (company name), plus the configured quick-reply buttons. After the candidate chooses “Yes, I'm Interested,” NestJS sends the assessment link as a text message.
 
 The Meta test number is for development and only sends to added/verified test recipients. Real business messaging is subject to Meta approval and current pricing/policies. Real WhatsApp delivery cannot work until the Meta values and approved templates are configured. The candidate web flow/UI can still be viewed without credentials; OTP send will report that credentials need configuring.
 
 ## Run on Windows
 
-Install backend packages once:
+Install dependencies once with `npm install` in both `backend\nestjs` and `havet-Frontend`. Configure the existing backend `.env` files and `havet-Frontend\.env.local`; do not overwrite files that already contain your credentials.
 
-```powershell
-cd backend/nestjs
-Copy-Item .env.example .env
-npm install
-```
+Open three PowerShell terminals:
 
-Fill in `backend/nestjs/.env`, then run NestJS in Terminal 1:
+### Terminal 1 — NestJS backend
 
-```powershell
-cd backend/nestjs
+
+Set-Location 'C:\Users\RIYA\Desktop\whatsapp\bootcoding-research-projects\backend\nestjs'
 npm run dev
 ```
 
-Run Next.js in Terminal 2:
+NestJS listens on `http://127.0.0.1:8000`.
 
-```powershell
-cd frontend/whatsapp-web
-Copy-Item .env.local.example .env.local
-npm install
+### Terminal 2 — Next.js frontend
+
+```
+Set-Location 'C:\Users\RIYA\Desktop\whatsapp\bootcoding-research-projects\havet-Frontend'
 npm run dev
 ```
 
-Open `http://127.0.0.1:3000`. API health check: `http://127.0.0.1:8000`. NestJS stores candidate flows in `backend/nestjs/candidates-nest.db`.
+Open `http://localhost:3001`. Set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` in `havet-Frontend\.env.local`.
+
+### Terminal 3 — ngrok webhook tunnel
+
+```
+ngrok http 8000
+```
+
+In Meta's WhatsApp webhook settings, use the ngrok HTTPS forwarding URL with `/webhooks/whatsapp` appended (for example, `https://<ngrok-host>/webhooks/whatsapp`). Set the webhook verify token to match `WHATSAPP_VERIFY_TOKEN` in the backend environment and subscribe to `messages`. Keep ngrok running; if its URL changes, update the Meta callback URL.
+
+For assessment links opened on a phone connected to the same Wi-Fi, set `ASSESSMENT_BASE_URL` to `http://<PC-LAN-IP>:3001/voice-agent` in the backend environment. Find the PC's IPv4 address with `ipconfig`.
 
 ## Flow/API
 
@@ -48,5 +54,3 @@ Open `http://127.0.0.1:3000`. API health check: `http://127.0.0.1:8000`. NestJS 
 - `POST /send-whatsapp`: send a text message via Cloud API.
 
 The five Picker & Packer questions are demo content. Replace with approved assessment questions before production use.
-
- http://127.0.0.1:3000 - frontend

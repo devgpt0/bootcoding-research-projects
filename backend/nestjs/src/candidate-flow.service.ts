@@ -305,10 +305,11 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async start(name: string, rawPhone: string, role = 'Picker & Packer', company = 'Record') {
+  async start(name: string | undefined, rawPhone: string, role = 'Picker & Packer', company?: string) {
     const phone = this.wa.normalizePhone(rawPhone);
-    if (!name?.trim()) throw new BadRequestException('name is required');
     if (phone.length < 11 || phone.length > 15) throw new BadRequestException('invalid phone number');
+    const candidateName = name?.trim() || 'Candidate';
+    const candidateCompany = company?.trim() || this.companyName();
 
     const existing = this.find(phone);
     if (existing && Date.now() - existing.lastOtpAt < RESEND_GAP_MS) {
@@ -318,9 +319,9 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const session: CandidateSession = {
       phone,
-      name: name.trim(),
+      name: candidateName,
       role,
-      company,
+      company: candidateCompany,
       stage: 'OTP_SENT',
       otpHash: this.hashOtp(code),
       otpExpires: Date.now() + OTP_TTL_MS,
@@ -373,7 +374,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
         await this.wa.sendInviteButtonTemplate(
           phone,
           session.name,
-          'Record',
+          session.company || this.companyName(),
           inviteButtonTemplate,
           process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
         );
@@ -478,7 +479,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     return {
       name: session.name,
       role: session.role,
-      company: this.companyName(),
+      company: session.company || this.companyName(),
       questions: QUESTIONS.map(({ id, prompt, options }) => ({ id, prompt, options })),
       answers: session.answers,
       stage: session.stage,

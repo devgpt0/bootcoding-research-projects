@@ -9,18 +9,78 @@ const COUNTRIES = [
   { code: "+971", flag: "🇦🇪" }, { code: "+65", flag: "🇸🇬" }, { code: "+61", flag: "🇦🇺" }, { code: "+49", flag: "🇩🇪" },
 ];
 const RESEND_SECONDS = 30;
+const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
 
 type View = "phone" | "otp" | "interview";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function responseMessage(payload: unknown, fallback: string) {
+  if (!isRecord(payload)) return fallback;
+  const message = "detail" in payload ? payload.detail : payload.message;
+  if (typeof message === "string" && message.trim()) return message;
+  if (Array.isArray(message) && message.length) {
+    return message
+      .map((item) => isRecord(item) && typeof item.msg === "string" ? item.msg : String(item))
+      .join(", ");
+  }
+  return fallback;
+}
+
+function errorText(error: unknown) {
+  return error instanceof Error ? error.message : "Something went wrong. Please try again.";
+}
+
+function getApiUrl() {
+  if (!API_URL) throw new Error("NEXT_PUBLIC_API_URL is not configured.");
+
+  const url = new URL(API_URL);
+  const browserHost = window.location.hostname;
+  if (
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1") &&
+    browserHost !== "localhost" &&
+    browserHost !== "127.0.0.1"
+  ) {
+    url.hostname = browserHost;
+  }
+  return url.toString().replace(/\/+$/, "");
+}
+
+async function postJson(path: string, body: Record<string, string>) {
+  const apiUrl = getApiUrl();
+
+  let response: Response;
+  try {
+    response = await fetch(`${apiUrl}${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch {
+    throw new Error(`Could not connect to the backend at ${apiUrl}. Check that it is running and allows this frontend origin.`);
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(responseMessage(payload, `Backend request failed (${response.status}).`));
+  }
+  if (!isRecord(payload)) throw new Error("The backend returned an invalid response.");
+  return payload;
+}
 
 export default function PhoneOtpFlow() {
   const [view, setView] = useState<View>("phone");
   const [cc, setCc] = useState("+91");
   const [num, setNum] = useState("");
   const [phoneErr, setPhoneErr] = useState("");
+  const [submittedPhone, setSubmittedPhone] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
   const [otpMsg, setOtpMsg] = useState("");
   const [seconds, setSeconds] = useState(RESEND_SECONDS);
+  const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [mounted, setMounted] = useState(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
@@ -38,21 +98,46 @@ export default function PhoneOtpFlow() {
 
   const focusDigit = (i: number) => refs.current[i]?.focus();
 
-  function sendCode(e: FormEvent) {
+  async function requestOtp(phone: string, displayPhone: string) {
+    setSending(true);
+    setPhoneErr("");
+    setOtpMsg("");
+    try {
+      const result = await postJson("/candidate-flow/start", { phone });
+      if (typeof result.message !== "string") {
+        throw new Error("The backend did not confirm that an OTP was sent.");
+      }
+      setSubmittedPhone(phone);
+      setSentTo(displayPhone);
+      setDigits(Array(6).fill(""));
+      setSeconds(RESEND_SECONDS);
+      setView("otp");
+      setTimeout(() => focusDigit(0), 0);
+    } catch (error) {
+      const message = errorText(error);
+      if (view === "otp") {
+        setOtpMsg(message);
+        if (/wait.*30 seconds/i.test(message)) setSeconds(RESEND_SECONDS);
+      } else {
+        setPhoneErr(message);
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function sendCode(e: FormEvent) {
     e.preventDefault();
+    setPhoneErr("");
     const raw = num.replace(/\D/g, "");
     const ok = cc === "+91" ? /^[6-9]\d{9}$/.test(raw) : raw.length >= 7 && raw.length <= 12;
     if (!ok) {
       setPhoneErr(cc === "+91" ? "Enter a valid 10-digit Indian mobile number." : "Enter a valid mobile number.");
       return;
     }
-    // TODO: call your backend here to send the WhatsApp OTP
-    setSentTo(`${cc} ${raw.slice(0, 2)}•••••${raw.slice(-3)}`);
-    setDigits(Array(6).fill(""));
-    setOtpMsg("");
-    setSeconds(RESEND_SECONDS);
-    setView("otp");
-    setTimeout(() => focusDigit(0), 0);
+    const phone = `${cc}${raw}`;
+    const displayPhone = `${cc} ${raw.slice(0, 2)}•••••${raw.slice(-3)}`;
+    await requestOtp(phone, displayPhone);
   }
 
   function onDigit(i: number, v: string) {
@@ -69,7 +154,7 @@ export default function PhoneOtpFlow() {
     }
     if (e.key === "ArrowLeft" && i > 0) focusDigit(i - 1);
     if (e.key === "ArrowRight" && i < 5) focusDigit(i + 1);
-    if (e.key === "Enter" && code.length === 6) verify();
+    if (e.key === "Enter" && code.length === 6) void verify();
   }
 
   function onPaste(e: ClipboardEvent<HTMLInputElement>) {
@@ -80,22 +165,24 @@ export default function PhoneOtpFlow() {
     focusDigit(Math.min(t.length, 5));
   }
 
-  function resend() {
-    // TODO: call your backend here to resend the OTP
-    setDigits(Array(6).fill(""));
-    setSeconds(RESEND_SECONDS);
-    setOtpMsg("A new code is on its way.");
-    focusDigit(0);
+  async function resend() {
+    if (seconds > 0 || sending || !submittedPhone) return;
+    await requestOtp(submittedPhone, sentTo);
   }
 
-  function verify() {
-    if (code.length !== 6 || verifying) return;
+  async function verify() {
+    if (code.length !== 6 || verifying || !submittedPhone) return;
     setVerifying(true);
-    // TODO: replace with a real verification call; this prototype accepts any 6 digits
-    setTimeout(() => {
-      setVerifying(false);
+    setOtpMsg("");
+    try {
+      const result = await postJson("/candidate-flow/verify", { phone: submittedPhone, otp: code });
+      if (result.verified !== true) throw new Error("The backend did not confirm the verification.");
       setView("interview");
-    }, 800);
+    } catch (error) {
+      setOtpMsg(errorText(error));
+    } finally {
+      setVerifying(false);
+    }
   }
 
   return (
@@ -113,7 +200,9 @@ export default function PhoneOtpFlow() {
               placeholder="WhatsApp number" aria-label="Mobile number" value={num}
               onChange={(e) => { setNum(e.target.value.replace(/[^\d ]/g, "")); setPhoneErr(""); }}
             />
-            <button className="cta" type="submit">Experience it yourself</button>
+            <button className="cta" type="submit" disabled={sending}>
+              {sending ? "Sending code…" : "Experience it yourself"}
+            </button>
           </form>
           <p className="err" role="alert">{phoneErr}</p>
           <p className="hint" id="hint">We’ll send a 6-digit code on WhatsApp. No spam, ever.</p>
@@ -146,12 +235,14 @@ export default function PhoneOtpFlow() {
               ))}
             </div>
             <p className="err otp-msg" role="alert">{otpMsg}</p>
-            <button className="cta" disabled={code.length !== 6 || verifying} onClick={verify}>
+            <button className="cta" disabled={code.length !== 6 || verifying} onClick={() => void verify()}>
               {verifying ? "Verifying…" : "Verify & continue"}
             </button>
             <div className="row">
               <span>{seconds > 0 ? `Resend in ${seconds}s` : "Didn’t get it?"}</span>
-              <button type="button" disabled={seconds > 0} onClick={resend}>Resend OTP</button>
+              <button type="button" disabled={seconds > 0 || sending} onClick={() => void resend()}>
+                {sending ? "Sending…" : "Resend OTP"}
+              </button>
             </div>
           </div>
         </section>

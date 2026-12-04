@@ -7,7 +7,7 @@ export class CandidateFlowController {
 
   @Post('start')
   start(@Body() b: { name?: string; phone?: string; phone_number?: string; role?: string; company?: string }) {
-    return this.flow.start(b.name || '', b.phone ?? b.phone_number ?? '', b.role, b.company);
+    return this.flow.start(b.name, b.phone ?? b.phone_number ?? '', b.role, b.company);
   }
 
   @Post('verify')

@@ -317,7 +317,7 @@
 
 @media (prefers-reduced-motion: reduce) { .interview-ui * { animation: none !important; } }
 
-/html,
+html,
 body {
   overflow: hidden !important;
   scrollbar-width: none !important;

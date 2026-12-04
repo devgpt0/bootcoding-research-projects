@@ -4,9 +4,10 @@ import * as path from 'path';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 
-const envPaths = [path.resolve(process.cwd(), '.env'), path.resolve(process.cwd(), '..', '.env')];
-const envPath = envPaths.find((candidate) => fs.existsSync(candidate));
-if (envPath) config({ path: envPath });
+const envPaths = [path.resolve(process.cwd(), '..', '.env'), path.resolve(process.cwd(), '.env')];
+for (const envPath of envPaths) {
+  if (fs.existsSync(envPath)) config({ path: envPath });
+}
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
