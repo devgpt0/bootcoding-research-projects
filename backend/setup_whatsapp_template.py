@@ -7,13 +7,12 @@ from twilio.rest import Client
 from twilio.rest.content.v1 import ContentList
 
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ENV_PATH = PROJECT_ROOT / ".env"
-CONTENT_SID_KEY = "TWILIO_WHATSAPP_CONTENT_SID"
-TEMPLATE_NAME = "bootcoding_candidate_notification"
+ENV_PATH = Path(__file__).resolve().parent / ".env"
+CONTENT_SID_KEY = "TWILIO_ASSESSMENT_CONTENT_SID"
+TEMPLATE_NAME = "bootcoding_candidate_assessment"
 TEMPLATE_BODY = (
-    "Hello {{1}}, thank you for contacting Bootcoding. "
-    "Our HR team will get back to you soon."
+    "Hello {{1}}, thanks for confirming your interest in the Picker & Packer role. "
+    "Complete your five-question skill assessment here: {{2}}"
 )
 
 
@@ -38,7 +37,7 @@ def main() -> None:
                 {
                     "friendly_name": TEMPLATE_NAME,
                     "language": "en",
-                    "variables": {"1": "Candidate Name"},
+                    "variables": {"1": "Candidate Name", "2": "Assessment URL"},
                     "types": {
                         "twilio/text": {
                             "body": TEMPLATE_BODY,

@@ -374,7 +374,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
       })
     );
 
-    const message = [confirmation, voiceCheckIntro]
+    const message = [ voiceCheckIntro]
       .filter(Boolean)
       .join(". ");
 
