@@ -659,7 +659,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
                   {ask(activeQuestion)}
                   {activeQuestion.type === "choice" && (
                     <Composer
-                      key={activeQuestion.id}
+                      key={`answer-${activeQuestion.id}`}
                       q={activeQuestion}
                       t={t}
                       language={lang.code}
@@ -692,7 +692,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
           <footer className="tray">
             {activeQuestion ? (
               <Composer
-                key={activeQuestion.id}
+                key={`answer-${activeQuestion.id}`}
                 q={activeQuestion}
                 t={t}
                 language={lang.code}
