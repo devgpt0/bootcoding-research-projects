@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COMPANY, HELP_PHONE, INTERVIEW, VERIFIED } from "@/lib/config";
 import { en, findLanguage, LANGUAGES, translator, type Dict, type T } from "@/lib/i18n";
 import { QUESTIONS, STEPS, type Answer, type Question } from "@/lib/questions";
-import { loadLang, loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
+import { loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
 import Composer from "./Composer";
 import Icon from "./Icon";
 import Sheet from "./Sheet";
@@ -39,6 +39,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   const [typing, setTyping] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
   const [languageChosen, setLanguageChosen] = useState(false);
+  const [jobDetailsConfirmed, setJobDetailsConfirmed] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState(false);
   const [justDone, setJustDone] = useState(false);
@@ -50,9 +51,10 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   const spokenLanguagePrompt = useRef("");
   const spokenLanguageConfirmation = useRef("");
   const spokenCompletion = useRef(false);
+  const spokenJobDetails = useRef("");
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const speak = useGeminiSpeech(lang.code);
+  const speak = useSarvamSpeech(lang.code);
 
   const translate = translator(dict);
   const t: T = (key, vars) =>
@@ -81,19 +83,9 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   }
 
   useEffect(() => {
-    const fromLink = findLanguage(
-      new URLSearchParams(location.search).get("lang")
-    );
+    const defaultLanguage = LANGUAGES[0];
 
-    const fromPhone = navigator.languages.map(findLanguage).find(Boolean);
-
-    const first =
-      fromLink ??
-      findLanguage(loadLang()) ??
-      fromPhone ??
-      LANGUAGES[0];
-
-    changeLang(first.code, false).finally(() => {
+    changeLang(defaultLanguage.code, true).finally(() => {
       if (startFresh) {
         setSession(newSession());
       } else {
@@ -214,7 +206,15 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   }
 
   function restart() {
-    spokenPrompt.current = "";
+    const english = LANGUAGES[0];
+
+    speak.stop();
+    wantedLang.current = english.code;
+    saveLang(english.code);
+    setLang(english);
+    setDict(en);
+    document.documentElement.lang = english.code;
+    document.documentElement.dir = "ltr";    spokenPrompt.current = "";
     spokenCompletion.current = false;
     spokenLanguagePrompt.current = "";
     spokenLanguageConfirmation.current = "";
@@ -223,6 +223,8 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     setSendError(false);
     setWelcomeDone(false);
     setLanguageChosen(false);
+    setJobDetailsConfirmed(false);
+    spokenJobDetails.current = "";
 
     update(newSession);
   }
@@ -285,7 +287,9 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
         ? 2
         : !started
           ? 3
-          : activeQuestion?.step ?? STEPS.length;
+          : !jobDetailsConfirmed
+            ? 4
+            : activeQuestion?.step ?? STEPS.length;
 
   const title = done
     ? t("allDone")
@@ -295,7 +299,9 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
         ? t("chooseLanguage")
         : !started
           ? t("volumeCheck")
-          : review
+          : !jobDetailsConfirmed
+            ? t("jobDetailsTitle")
+            : review
             ? t("reviewTitle")
             : activeQuestion
               ? t(STEPS[step - 1])
@@ -306,16 +312,20 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     (!welcomeDone && n === 1) ||
     (welcomeDone && !languageChosen && n < 2) ||
     (languageChosen && !started && n < 3) ||
-    (started && (!activeQuestion || n < step));
+    (started && !jobDetailsConfirmed && n < 4) ||
+    (started && jobDetailsConfirmed && (!activeQuestion || n < step));
 
   const isCurrent = (n: number) =>
     (!welcomeDone && n === 1) ||
     (welcomeDone && !languageChosen && n === 2) ||
     (languageChosen && !started && n === 3) ||
-    (started && n === step);
+    (started && !jobDetailsConfirmed && n === 4) ||
+    (started && jobDetailsConfirmed && n === step);
 
   // Read role-specific questions from the currently selected locale.
   // This keeps the dynamic interview questions in the candidate's language.
+  const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
+
   const questionText = (q: Question) =>
     t(q.prompt, {
       location: INTERVIEW.location,
@@ -388,10 +398,20 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     speak.available,
   ]);
 
+  // Read the job-details introduction after the candidate passes the sound check. 
+  useEffect(() => {
+    if (!started || jobDetailsConfirmed || !speak.available || spokenJobDetails.current === lang.code) return;
+
+    if (speak.say(plain(jobDetailsSpeech))) {
+      spokenJobDetails.current = lang.code;
+    }
+  }, [started, jobDetailsConfirmed, jobDetailsSpeech, lang.code, speak.available]);
+
   // Read each predefined interview question using TTS.
   useEffect(() => {
     if (
       !started ||
+      !jobDetailsConfirmed ||
       done ||
       typing ||
       !activeQuestion ||
@@ -409,6 +429,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     }
   }, [
     started,
+    jobDetailsConfirmed,
     done,
     typing,
     activeQuestion?.id,
@@ -604,6 +625,8 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
               onPlaySound={() => speak.say(plain(t("volumeSample")))}
               onConfirm={start}
             />
+          ) : !jobDetailsConfirmed ? (
+            <JobDetailsScreen t={t} language={lang.code} onContinue={() => setJobDetailsConfirmed(true)} />
           ) : (
             <>
               {answered.map((q) => (
@@ -632,7 +655,18 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
               {typing ? (
                 <Dots />
               ) : activeQuestion ? (
-                ask(activeQuestion)
+                <>
+                  {ask(activeQuestion)}
+                  {activeQuestion.type === "choice" && (
+                    <Composer
+                      key={activeQuestion.id}
+                      q={activeQuestion}
+                      t={t}
+                      language={lang.code}
+                      onAnswer={(a) => answer(activeQuestion, a)}
+                    />
+                  )}
+                </>
               ) : review ? (
                 bubble(
                   "review",
@@ -654,7 +688,7 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
           <div ref={end} className="end" />
         </div>
 
-        {session && !done && started && !typing && (
+        {session && !done && started && jobDetailsConfirmed && !typing && activeQuestion?.type !== "choice" && (
           <footer className="tray">
             {activeQuestion ? (
               <Composer
@@ -759,7 +793,7 @@ function StartScreen({
           onClick={onStart}
         >
           {t("startInterview")}
-          <span aria-hidden="true">→</span>
+          <span aria-hidden="true">&rarr;</span>
         </button>
 
         <div className="welcome-meta">
@@ -816,6 +850,39 @@ function LanguageScreen({
       </div>
 
       <p className="language-hint">{t("languageHint")}</p>
+    </section>
+  );
+}
+
+function JobDetailsScreen({ t, onContinue, language }: { t: T; onContinue: () => void; language: string }) {
+  const rows: { label: string; value: string }[] = [
+    { label: t("companyLabel"), value: COMPANY },
+    { label: t("roleLabel"), value: INTERVIEW.role },
+    { label: t("locationLabel"), value: INTERVIEW.location },
+    { label: t("salaryLabel"), value: INTERVIEW.salary },
+    { label: t("shiftLabel"), value: INTERVIEW.shift },
+  ].filter((row) => row.value);
+
+  const detailsIntro =
+    language === "en"
+      ? t("jobDetailsIntro")
+      : t("interviewIntro", { role: INTERVIEW.role });
+
+  return (
+    <section className="job-details-screen">
+      <Incoming text={detailsIntro} />
+      <div className="job-details-card">
+        {rows.map((row) => (
+          <div className="job-details-row" key={row.label}>
+            <small>{row.label}</small>
+            <strong>{row.value}</strong>
+          </div>
+        ))}
+      </div>
+      <button className="job-details-continue" type="button" onClick={onContinue}>
+        {t("looksRight")}
+        <span aria-hidden="true">&rarr;</span>
+      </button>
     </section>
   );
 }
@@ -1029,7 +1096,7 @@ const Verified = () => (
 );
 
 /**
- * Reads Maaya's messages using Sarvam streaming Text-to-Speech.
+ * Reads Maaya's messages using Sarvam streaming Text-to-Speech with one consistent female voice.
  *
  * - Streams MP3 audio directly from the Next.js TTS API.
  * - Reads audio chunks as they arrive.
@@ -1037,7 +1104,7 @@ const Verified = () => (
  * - Stops previous speech when new speech starts.
  * - Preserves the existing say() and stop() interface.
  */
-function useGeminiSpeech(language: string) {
+function useSarvamSpeech(language: string) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mediaSourceRef = useRef<MediaSource | null>(null);
   const sourceBufferRef = useRef<SourceBuffer | null>(null);

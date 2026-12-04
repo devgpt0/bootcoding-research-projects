@@ -16,7 +16,7 @@ type Props = {
 export default function Composer({ q, t, language, onAnswer }: Props) {
   if (q.type === "choice") {
     return (
-      <div className="choices">
+      <div className="choices location-choice-actions">
         {q.options.map((option) => (
           <button
             key={option.id}

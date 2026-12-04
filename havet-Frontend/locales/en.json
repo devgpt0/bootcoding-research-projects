@@ -101,4 +101,10 @@
   "helpText": "Tap the microphone to record your answers. The assistant reads each interview question aloud.",
   "voiceHelp": "The assistant reads each question aloud. Tap the microphone to record your answer.",
   "call": "Call for help"
+,
+  "jobDetailsTitle": "Job details",
+  "locationLabel": "Location",
+  "jobDetailsIntro": "Before we begin, here is the job you are being considered for.",
+  "salaryLabel": "Salary",
+  "shiftLabel": "Shift"
 }

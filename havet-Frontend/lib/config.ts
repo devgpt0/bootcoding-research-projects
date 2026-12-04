@@ -5,6 +5,8 @@ export const COMPANY = "Havet AI";
 export const INTERVIEW = {
   role: "Warehouse Associate",
   location: "Pune",
+  salary: process.env.NEXT_PUBLIC_INTERVIEW_SALARY ?? "",
+  shift: process.env.NEXT_PUBLIC_INTERVIEW_SHIFT ?? "",
 
   // These questions are now managed in locales/*.json.
   // Chat.tsx will read the questions using the selected language.

@@ -59,7 +59,7 @@ export async function POST(request: Request) {
           text: text.trim(),
           model: process.env.SARVAM_TTS_MODEL || "bulbul:v4-flash",
           language_code: languageCode,
-          speaker: "shubh_enhi_ads",
+          speaker: "ishita_enhi_customer",
           output_audio_codec: "mp3",
           speech_sample_rate: 22050,
         }),

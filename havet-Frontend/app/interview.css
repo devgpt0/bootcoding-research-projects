@@ -154,15 +154,15 @@
 .interview-ui .voice-check-language div { font-weight: 600; }
 .interview-ui .voice-check-language small { display: block; color: #687782; font-size: 12px; font-weight: 400; }
 .interview-ui .sound-check-card { width: 100%; max-width: 300px; padding: 12px 14px; border-radius: 18px; background: var(--bubble); }
-.interview-ui .sound-play { width: 100%; min-height: 194px; padding: 18px; border-radius: 14px !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; background: #050505 !important; color: #fff !important; font-size: 18px; font-weight: 700; }
+.interview-ui .sound-play { width: 100%; min-height: 194px; padding: 18px; border-radius: 14px !important; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 26px; background: linear-gradient(110deg, #2aa879, #117c57) !important; color: #fff !important; font-size: 18px; font-weight: 700; }
 .interview-ui .sound-wave { width: 100%; height: 48px; display: flex; align-items: center; justify-content: center; gap: 4px; overflow: hidden; }
-.interview-ui .sound-wave i { width: 3px; height: 12px; flex: none; border-radius: 3px; background: #ff342c; }
+.interview-ui .sound-wave i { width: 3px; height: 12px; flex: none; border-radius: 3px; background: #b7ed62; }
 .interview-ui .sound-wave i:nth-child(5n + 1) { height: 23px; }
 .interview-ui .sound-wave i:nth-child(3n + 2) { height: 34px; }
 .interview-ui .sound-wave i:nth-child(7n + 3) { height: 44px; }
 .interview-ui .sound-check-card p { margin-top: 10px; font-size: 16px; }
 .interview-ui .voice-check-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.interview-ui .voice-check-actions button { min-height: 52px; border: 1px solid var(--orange); border-radius: 13px; background: #fff0e9; color: var(--orange); font-size: 18px; font-weight: 700; }
+.interview-ui .voice-check-actions button { min-height: 52px; border: 1px solid var(--green); border-radius: 13px; background: #e9f7ef; color: var(--green-dark); font-size: 18px; font-weight: 700; }
 .interview-ui .voice-check-actions button:disabled { opacity: .45; }
 .interview-ui .turn { display: flex; flex-direction: column; gap: 10px; }
 .interview-ui .in {
@@ -283,6 +283,8 @@
   border: 1px solid var(--line); border-radius: 10px; background: #fff; text-align: start; font-weight: 500;
 }
 .interview-ui .choice span { font-size: 20px; }
+.interview-ui .location-choice-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 0; }
+.interview-ui .location-choice-actions .choice { min-height: 52px; justify-content: center; gap: 8px; border-color: var(--green); border-radius: 13px; background: #e9f7ef; color: var(--green-dark); text-align: center; font-size: 17px; font-weight: 700; }
 .interview-ui .shelves { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .interview-ui .shelf {
   min-height: 60px; border-radius: 6px; border: 1px solid #d5b893; border-bottom: 6px solid #a8794a;
@@ -346,3 +348,11 @@ body::-webkit-scrollbar {
 .interview-ui .chat::-webkit-scrollbar {
   display: none;
 }
+/* Job details shown after the sound check and before interview questions. */
+.interview-ui .job-details-screen { display: flex; flex-direction: column; gap: 10px; }
+.interview-ui .job-details-card { padding: 4px 12px; border-radius: 14px; background: var(--bubble); }
+.interview-ui .job-details-row { min-height: 58px; padding: 9px 2px; display: flex; flex-direction: column; justify-content: center; gap: 2px; border-bottom: 1px solid var(--line); }
+.interview-ui .job-details-row:last-child { border-bottom: 0; }
+.interview-ui .job-details-row small { color: var(--muted); font-size: 13px; }
+.interview-ui .job-details-row strong { color: var(--ink); font-size: 15px; font-weight: 650; }
+.interview-ui .job-details-continue { width: 100%; min-height: 52px; padding: 8px 16px; display: flex; align-items: center; justify-content: center; gap: 10px; border-radius: 14px; background: var(--green); color: #fff; font-size: 17px; font-weight: 700; }
