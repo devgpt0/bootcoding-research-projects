@@ -1,11 +1,11 @@
 # Candidate WhatsApp assessment: Next.js + NestJS + Meta Cloud API
 
-The candidate experience is the Next.js app in `havet-Frontend`. The API is NestJS in `backend/nestjs`. Candidate OTP generation and verification run in NestJS; Meta WhatsApp Cloud API sends the OTP using an approved Authentication template.
+The candidate experience is the Next.js app in `havet-Frontend`. The API used by the run instructions below is NestJS in `backend/nestjs`. A copy of the NestJS backend source is also present at `havet-Frontend/whatsapp_backend/nestjs`; it is backend code, not frontend code, and is excluded from the frontend TypeScript project. Candidate OTP generation and verification run in NestJS; Meta WhatsApp Cloud API sends the OTP using an approved Authentication template.
 
 ## Meta setup
 
 1. Create a Meta developer app and add the WhatsApp product.
-2. In WhatsApp ? API Setup, copy the temporary access token and the **Phone number ID** (not the displayed phone number) into `backend/nestjs/.env` using `.env.example`.
+2. In WhatsApp > API Setup, copy the temporary access token and the **Phone number ID** (not the displayed phone number) into `backend/nestjs/.env` using `.env.example`.
 3. Add and verify your own WhatsApp number as a test recipient in the Meta setup.
 4. Use an approved Authentication template (default name `verification_code`, language `en_US`) for the OTP. Meta's authentication template needs an OTP body parameter and copy-code button.
 5. For the invitation, use the active Utility template `candidate_invite` with body variables `{{1}}` (candidate name) and `{{2}}` (company name), plus the configured quick-reply buttons. After the candidate chooses “Yes, I'm Interested,” NestJS sends the assessment link as a text message.
@@ -20,7 +20,7 @@ Open three PowerShell terminals:
 
 ### Terminal 1 — NestJS backend
 
-
+```
 Set-Location 'C:\Users\RIYA\Desktop\whatsapp\bootcoding-research-projects\backend\nestjs'
 npm run dev
 ```

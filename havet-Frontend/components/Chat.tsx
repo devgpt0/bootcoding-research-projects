@@ -362,12 +362,6 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
 
     if (spokenLanguageConfirmation.current === key) return;
 
-    const confirmation = plain(
-      t("languageConfirmed", {
-        language: lang.name,
-      })
-    );
-
     const voiceCheckIntro = plain(
       t("voiceCheckIntro", {
         language: ENGLISH_LANGUAGE_NAMES[lang.code] ?? lang.name,
