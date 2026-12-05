@@ -285,7 +285,8 @@ export default function Chat({
         }
       }
 
-      const res = await fetch("/api/applications", {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "";
+      const res = await fetch(`${apiBase}/api/applications`, {
         method: "POST",
         body: form,
       });
@@ -1269,7 +1270,8 @@ function useSarvamSpeech(language: string) {
     abortRef.current = controller;
 
     try {
-      const response = await fetch("/api/tts", {
+      const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "";
+      const response = await fetch(`${apiBase}/api/tts`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
