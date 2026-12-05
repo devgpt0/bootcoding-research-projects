@@ -142,6 +142,12 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       ON candidate_flow_sessions(assessment_code)
       WHERE assessment_code IS NOT NULL
     `);
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS processed_whatsapp_messages (
+        message_id TEXT PRIMARY KEY,
+        processed_at INTEGER NOT NULL
+      )
+    `);
   }
 
   onModuleDestroy() {
@@ -185,8 +191,12 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     return process.env.COMPANY_NAME?.trim() || 'Havet';
   }
 
+  private jobRoleName() {
+    return process.env.JOB_ROLE_NAME?.trim() || 'Warehouse';
+  }
+
   private assessmentBaseUrl() {
-    const base = process.env.ASSESSMENT_BASE_URL?.trim();
+    const base = process.env.ASSESSMENT_BASE_URL?.trim() || process.env.FRONTEND_URL?.trim();
     if (!base) throw new InternalServerErrorException('ASSESSMENT_BASE_URL is not configured');
 
     try {
@@ -305,7 +315,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async start(name: string | undefined, rawPhone: string, role = 'Picker & Packer', company?: string) {
+  async start(name: string | undefined, rawPhone: string, role = this.jobRoleName(), company?: string) {
     const phone = this.wa.normalizePhone(rawPhone);
     if (phone.length < 11 || phone.length > 15) throw new BadRequestException('invalid phone number');
     const candidateName = name?.trim() || 'Candidate';
@@ -405,71 +415,117 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   }
 
   private frontendUrl(token: string) {
-    const base = (process.env.FRONTEND_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-    return `${base}/?token=${encodeURIComponent(token)}`;
+    return `${this.assessmentBaseUrl()}/?token=${encodeURIComponent(token)}`;
   }
 
-  async handleIncoming(from: string, msg: { type: string; text?: string; buttonId?: string }) {
-    const session = this.find(this.wa.normalizePhone(from));
-    if (!session) return;
+  private maskPhone(phone: string) {
+    return phone.length > 4 ? `***${phone.slice(-4)}` : '***';
+  }
 
-    if (session.stage === 'INVITED') {
-      if (msg.type === 'text' && msg.text?.trim()) {
-        return this.wa.sendButtons(
-          from,
-          `Hello ${session.name}, Record has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
-          [
-            { id: 'interested', title: "Yes, I'm Interested" },
-            { id: 'not_now', title: 'No, Not now' },
-          ],
-        );
-      }
+  private claimWebhookMessage(messageId: string) {
+    const result = this.db.prepare(`
+      INSERT OR IGNORE INTO processed_whatsapp_messages (message_id, processed_at)
+      VALUES (?, ?)
+    `).run(messageId, Date.now());
+    return result.changes === 1;
+  }
 
-      if (msg.type !== 'button') return;
-      if (msg.buttonId === 'not_now') {
-        session.stage = 'DECLINED';
-        session.interested = false;
-        this.save(session);
-        return this.wa.sendText(from, 'No problem. Thanks for letting us know. We wish you the best with your job search.');
-      }
-      if (msg.buttonId !== 'interested') return;
+  private releaseWebhookMessage(messageId: string) {
+    this.db.prepare('DELETE FROM processed_whatsapp_messages WHERE message_id = ?').run(messageId);
+  }
 
-      const baseUrl = this.assessmentBaseUrl();
-      const code = this.newAssessmentCode();
-      const companyName = this.companyName();
-      session.stage = 'QUESTIONS';
-      session.interested = true;
-      session.currentQ = 0;
-      session.answers = [];
-      session.assessmentCode = code;
+  private sendWebhookText(phone: string, text: string) {
+    return this.wa.sendText(phone, text);
+  }
+
+  private async processIncoming(
+    phone: string,
+    msg: { type: string; text?: string; buttonId?: string },
+  ) {
+    const session = this.find(phone);
+    if (!session || session.stage !== 'INVITED') return;
+
+    if (msg.type === 'text' && msg.text?.trim()) {
+      return this.wa.sendButtons(
+        phone,
+        `Hello ${session.name}, Record has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
+        [
+          { id: 'interested', title: "Yes, I'm Interested" },
+          { id: 'not_now', title: 'No, Not now' },
+        ],
+      );
+    }
+
+    if (msg.type !== 'button') return;
+
+    if (msg.buttonId === 'not_now') {
+      session.stage = 'DECLINED';
+      session.interested = false;
       this.save(session);
-
-      const message = [
-        'Great, thanks for confirming!',
-        '',
-        `${companyName} would like you to do a quick skill check for the ${session.role} role.`,
-        '',
-        'It takes about 5-10 minutes; just answer a few questions in your own words.',
-        '',
-        `Tap here to begin: ${baseUrl}/${code}`,
-        '',
-        'Thanks!',
-      ].join('\n');
-
       try {
-        return await this.wa.sendText(from, message);
+        await this.sendWebhookText(phone, 'No problem. Thanks for letting us know.');
       } catch (error) {
         session.stage = 'INVITED';
         session.interested = null;
-        session.assessmentCode = undefined;
-        session.answers = [];
-        session.currentQ = 0;
         this.save(session);
         throw error;
       }
+      return;
     }
 
-    return;
+    if (msg.buttonId !== 'interested') return;
+
+    const previousStage = session.stage;
+    const previousInterested = session.interested;
+    const previousLinkTokenHash = session.linkTokenHash;
+    const sessionToken = this.newSessionToken();
+    const message = [
+      'Great, thanks for confirming!',
+      '',
+      `Havet would like you to do a quick skill check for the ${this.jobRoleName()} role.`,
+      '',
+      'It takes about 5-10 minutes; just answer a few questions in your own words.',
+      '',
+      `Tap here to begin: ${this.frontendUrl(sessionToken)}`,
+      '',
+      'Thanks!',
+    ].join('\n');
+
+    session.linkTokenHash = this.hashSessionToken(sessionToken);
+    session.stage = 'LINK_SENT';
+    session.interested = true;
+    this.save(session);
+
+    try {
+      await this.sendWebhookText(phone, message);
+    } catch (error) {
+      session.stage = previousStage;
+      session.interested = previousInterested;
+      session.linkTokenHash = previousLinkTokenHash;
+      this.save(session);
+      throw error;
+    }
+  }
+
+  async handleIncoming(
+    from: string,
+    msg: { type: string; text?: string; buttonId?: string; messageId?: string },
+  ) {
+    const phone = this.wa.normalizePhone(from);
+    if (msg.messageId && !this.claimWebhookMessage(msg.messageId)) {
+      console.log('[WhatsApp webhook] duplicate message ignored', {
+        phone: this.maskPhone(phone),
+        messageId: msg.messageId,
+      });
+      return;
+    }
+
+    try {
+      await this.processIncoming(phone, msg);
+    } catch (error) {
+      if (msg.messageId) this.releaseWebhookMessage(msg.messageId);
+      throw error;
+    }
   }
 
   getAssessment(code: string) {
@@ -596,7 +652,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       candidate_name: session.name,
       score: session.score,
       role: {
-        title: session.role,
+        title: this.jobRoleName(),
         location: 'Coimbatore, Tamil Nadu',
         salary: 'INR 20,000 - 25,000 / month',
         shift: 'Day shift',

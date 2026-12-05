@@ -16,7 +16,7 @@ export class WhatsAppWebhookController {
     @Query('hub.challenge') challenge: string,
   ) {
     const verifyToken = process.env.WHATSAPP_VERIFY_TOKEN || process.env.META_WHATSAPP_WEBHOOK_VERIFY_TOKEN;
-    if (mode === 'subscribe' && token === verifyToken) return challenge;
+    if (verifyToken && mode === 'subscribe' && token === verifyToken) return challenge;
     throw new ForbiddenException();
   }
 
@@ -28,9 +28,15 @@ export class WhatsAppWebhookController {
     for (const entry of entries) {
       for (const change of entry.changes || []) {
         for (const status of change.value?.statuses || []) {
-          if (!['sent', 'delivered', 'failed'].includes(status.status)) continue;
           const messageId = status.id || 'unknown';
           const recipient = this.maskPhone(status.recipient_id);
+          console.log('[WhatsApp webhook] incoming status', {
+            type: 'status',
+            phone: recipient,
+            payload: status.status || 'unknown',
+            messageId,
+          });
+          if (!['sent', 'delivered', 'failed'].includes(status.status)) continue;
           if (status.status === 'failed') {
             const errorCodes = Array.isArray(status.errors)
               ? status.errors.map((error: { code?: string | number }) => error.code).filter(Boolean).join(',')
@@ -62,8 +68,22 @@ export class WhatsAppWebhookController {
               : m.type === 'text'
               ? { type: 'text', text: m.text?.body }
               : { type: m.type };
+          const payload =
+            m.type === 'interactive'
+              ? m.interactive?.button_reply?.id || m.interactive?.button_reply?.title || 'unknown'
+              : m.type === 'button'
+              ? m.button?.payload || m.button?.text || 'unknown'
+              : m.type === 'text'
+              ? '[text omitted]'
+              : 'not present';
+          console.log('[WhatsApp webhook] incoming message', {
+            type: m.type || 'unknown',
+            phone: this.maskPhone(m.from),
+            payload,
+            messageId: m.id || 'unknown',
+          });
           try {
-            await this.flow.handleIncoming(m.from, msg);
+            await this.flow.handleIncoming(m.from, { ...msg, messageId: m.id });
           } catch (error) {
             const errorCode = error instanceof WhatsAppError ? error.code : undefined;
             this.log.error(

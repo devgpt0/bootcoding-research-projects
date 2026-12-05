@@ -25,26 +25,57 @@ export class WhatsAppService {
   private async post(body: Record<string, any>) {
     const accessToken = process.env.WHATSAPP_ACCESS_TOKEN || process.env.META_WHATSAPP_ACCESS_TOKEN;
     if (!accessToken || !(process.env.WHATSAPP_PHONE_NUMBER_ID || process.env.META_WHATSAPP_PHONE_NUMBER_ID)) {
-      throw new WhatsAppError(undefined, 'WhatsApp Cloud API credentials are not configured');
+      const message = 'WhatsApp Cloud API credentials are not configured';
+      console.log('[Meta WhatsApp] send error', {
+        type: body.type,
+        phone: this.maskPhone(body.to),
+        errorCode: 'unknown',
+        message,
+      });
+      throw new WhatsAppError(undefined, message);
     }
-    const res = await fetch(this.url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ messaging_product: 'whatsapp', ...body }),
-    });
+    let res: Response;
+    try {
+      res = await fetch(this.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ messaging_product: 'whatsapp', ...body }),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.log('[Meta WhatsApp] send error', {
+        type: body.type,
+        phone: this.maskPhone(body.to),
+        errorCode: 'network',
+        message: accessToken ? message.split(accessToken).join('[redacted]') : message,
+      });
+      throw error;
+    }
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok) {
       const code = data?.error?.code;
       const message = data?.error?.message || 'WhatsApp send failed';
+      const safeMessage = accessToken ? message.split(accessToken).join('[redacted]') : message;
+      console.log('[Meta WhatsApp] send error', {
+        type: body.type,
+        phone: this.maskPhone(body.to),
+        errorCode: code ?? 'unknown',
+        message: safeMessage,
+      });
       this.log.error(
         `WhatsApp send failed: messageId=unknown to=${this.maskPhone(body.to)} errorCode=${code ?? 'unknown'}`,
       );
-      throw new WhatsAppError(code, message);
+      throw new WhatsAppError(code, safeMessage);
     }
     const messages = Array.isArray(data?.messages) ? data.messages : [];
+    console.log('[Meta WhatsApp] send success', {
+      type: body.type,
+      phone: this.maskPhone(body.to),
+      messageId: messages[0]?.id || 'unknown',
+    });
     if (messages.length === 0) {
       this.log.warn(`WhatsApp send response had no message id for ${this.maskPhone(body.to)}`);
     } else {

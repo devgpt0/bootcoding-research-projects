@@ -405,7 +405,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   }
 
   private frontendUrl(token: string) {
-    const base = (process.env.FRONTEND_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+    const base = (process.env.FRONTEND_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '');
     return `${base}/?token=${encodeURIComponent(token)}`;
   }
 
@@ -417,7 +417,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       if (msg.type === 'text' && msg.text?.trim()) {
         return this.wa.sendButtons(
           from,
-          `Hello ${session.name}, Record has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
+          `Hello ${session.name}, ${this.companyName()} has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
           [
             { id: 'interested', title: "Yes, I'm Interested" },
             { id: 'not_now', title: 'No, Not now' },
