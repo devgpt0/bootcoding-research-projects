@@ -1,4 +1,5 @@
 import PhoneOtpFlow from "@/components/PhoneOtpFlow";
+import SiteNav from "@/components/SiteNav";
 
 const steps = [
 	{ n: "142", t: "matched to your role" },
@@ -7,36 +8,12 @@ const steps = [
 	{ n: "3", t: "ranked shortlist in 7 days" },
 ];
 
-function Logo() {
-  return (
-    <a className="logo" href="/" aria-label="Havet AI home">
-      <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true">
-        {/* tall bar with dot on top */}
-        <circle cx="4" cy="3.6" r="3.2" fill="#0B4A38" />
-        <rect x="1" y="10" width="6" height="19" rx="3" fill="#0B4A38" />
-        {/* shorter bar + base dot */}
-        <rect x="11" y="17" width="6" height="12" rx="3" fill="#1A9F76" />
-        <circle cx="23" cy="26" r="3" fill="#1A9F76" />
-      </svg>
-      <span className="wordmark">havet <em>AI</em></span>
-    </a>
-  );
-}
-
 export default function Home() {
 	return (
 		<div className="page">
 			<div className="bg" aria-hidden="true" />
 
-			<header className="site">
-				<nav aria-label="Main">
-					<Logo />
-					<div className="links">
-						<a href="#">Products</a><a href="#">Solutions</a><a href="#">Industries</a><a href="#">Resources</a>
-					</div>
-					
-				</nav>
-			</header>
+			<SiteNav />
 
 			<main id="main">
 				<span className="pill"><b />Verified workers..</span>
