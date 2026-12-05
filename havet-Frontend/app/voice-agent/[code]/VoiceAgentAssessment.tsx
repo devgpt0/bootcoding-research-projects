@@ -176,7 +176,9 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
       audioRef.current?.pause();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
       }
     },
     [],
@@ -203,7 +205,9 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
     return false;
   }
 
-  window.speechSynthesis.cancel();
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
 
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = "en-IN";
@@ -217,7 +221,9 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
     audioRef.current?.pause();
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
     }
 
     try {
@@ -234,10 +240,17 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
 
       const url = URL.createObjectURL(await response.blob());
       audioUrlRef.current = url;
-      const audio = new Audio(url);
-      audioRef.current = audio;
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.src = url;
       await audio.play();
     } catch (playError) {
+      if (playError instanceof DOMException && playError.name === "NotAllowedError") {
+        setSpeechError("Tap 'Listen to question' to play audio on mobile.");
+        return;
+      }
       if (speakWithBrowserFallback(prompt)) {
         return;
       }
