@@ -11,7 +11,7 @@ const COUNTRIES = [
 const RESEND_SECONDS = 30;
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
 
-type View = "phone" | "otp" | "interview";
+type View = "phone" | "otp" | "validating" | "link-error" | "interview";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -70,11 +70,12 @@ async function postJson(path: string, body: Record<string, string>) {
   return payload;
 }
 
-export default function PhoneOtpFlow() {
-  const [view, setView] = useState<View>("phone");
+export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }) {
+  const [view, setView] = useState<View>(sessionToken ? "validating" : "phone");
   const [cc, setCc] = useState("+91");
   const [num, setNum] = useState("");
   const [phoneErr, setPhoneErr] = useState("");
+  const [linkErr, setLinkErr] = useState("");
   const [submittedPhone, setSubmittedPhone] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
@@ -88,6 +89,37 @@ export default function PhoneOtpFlow() {
   const code = digits.join("");
 
   useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    if (!sessionToken) return;
+    let active = true;
+
+    void (async () => {
+      try {
+        const response = await fetch(`${getApiUrl()}/candidate-flow/session`, {
+          headers: { Authorization: `Bearer ${sessionToken}` },
+          cache: "no-store",
+        });
+        const payload: unknown = await response.json().catch(() => null);
+        if (!response.ok) {
+          throw new Error(responseMessage(payload, "This interview link is invalid or expired."));
+        }
+        if (!isRecord(payload) || payload.status !== "permissions_pending") {
+          throw new Error("This interview link is no longer available. Please ask for a new link.");
+        }
+        if (active) setView("interview");
+      } catch (error) {
+        if (active) {
+          setLinkErr(errorText(error));
+          setView("link-error");
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [sessionToken]);
 
   // Resend countdown
   useEffect(() => {
@@ -187,6 +219,22 @@ export default function PhoneOtpFlow() {
 
   return (
     <>
+      {view === "validating" && (
+        <section className="view on">
+          <div className="otp-card">
+            <h2>Opening your interview</h2>
+            <p>Please wait while we verify your link.</p>
+          </div>
+        </section>
+      )}
+      {view === "link-error" && (
+        <section className="view on">
+          <div className="otp-card">
+            <h2>Interview link unavailable</h2>
+            <p className="err" role="alert">{linkErr}</p>
+          </div>
+        </section>
+      )}
       {view === "phone" && (
         <section className="view on" aria-labelledby="hint">
           <form className={`phone${phoneErr ? " bad" : ""}`} onSubmit={sendCode} noValidate>

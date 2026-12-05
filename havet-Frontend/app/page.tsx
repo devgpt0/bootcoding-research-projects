@@ -1,3 +1,4 @@
+
 import PhoneOtpFlow from "@/components/PhoneOtpFlow";
 import SiteNav from "@/components/SiteNav";
 
@@ -8,7 +9,14 @@ const steps = [
 	{ n: "3", t: "ranked shortlist in 7 days" },
 ];
 
-export default function Home() {
+export default async function Home({
+	searchParams,
+}: {
+	searchParams: Promise<{ token?: string | string[] }>;
+}) {
+	const search = await searchParams;
+	const token = Array.isArray(search.token) ? search.token[0] : search.token;
+
 	return (
 		<div className="page">
 			<div className="bg" aria-hidden="true" />
@@ -18,21 +26,27 @@ export default function Home() {
 			<main id="main">
 				<span className="pill"><b />Verified workers..</span>
 				<h1>Hire the workers <span> who can do the job.</span></h1>
-				<p className="sub">	Tell us who you need. Havet helps you find, screen and verify suitable workers before you interview them.
-      </p>
+				<p className="sub">
+					Tell us who you need. Havet helps you find, screen and verify suitable workers before you interview them.
+				</p>
 
 				<div className="stage">
-					<PhoneOtpFlow />
+					<PhoneOtpFlow sessionToken={token} />
 				</div>
 
 				<section className="pipe" aria-label="How Havet narrows a role">
 					<h3>One role in, three proven people out</h3>
 					<div className="steps">
 						{steps.map((s) => (
-							<div className="st" key={s.n}><b>{s.n}</b><span>{s.t}</span></div>
+							<div className="st" key={s.n}>
+								<b>{s.n}</b>
+								<span>{s.t}</span>
+							</div>
 						))}
 					</div>
-					<p className="trust">Sample figures. Incubated at AIC-InFED, IIM Nagpur. Backed by AWS, Google Cloud, Microsoft and NVIDIA startup programs.</p>
+					<p className="trust">
+						Sample figures. Incubated at AIC-InFED, IIM Nagpur. Backed by AWS, Google Cloud, Microsoft and NVIDIA startup programs.
+					</p>
 				</section>
 			</main>
 
