@@ -23,7 +23,14 @@ function Logo() {
   );
 }
 
-export default function Home() {
+export default async function Home({
+	searchParams,
+}: {
+	searchParams: Promise<{ token?: string | string[] }>;
+}) {
+	const search = await searchParams;
+	const token = Array.isArray(search.token) ? search.token[0] : search.token;
+
 	return (
 		<div className="page">
 			<div className="bg" aria-hidden="true" />
@@ -45,7 +52,7 @@ export default function Home() {
       </p>
 
 				<div className="stage">
-					<PhoneOtpFlow />
+					<PhoneOtpFlow sessionToken={token} />
 				</div>
 
 				<section className="pipe" aria-label="How Havet narrows a role">
