@@ -133,6 +133,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
   const [speechError, setSpeechError] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const fallbackAttemptsRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,17 +175,56 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
     () => () => {
       audioRef.current?.pause();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
     },
     [],
   );
+
+  // function speakWithBrowserFallback(text: string): boolean {
+  //   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+  //     return false;
+  //   }
+  //   if (fallbackAttemptsRef.current >= 3) {
+  //     return false;
+  //   }
+
+  //   fallbackAttemptsRef.current += 1;
+  //   window.speechSynthesis.cancel();
+  //   const utterance = new SpeechSynthesisUtterance(text);
+  //   utterance.lang = "en-IN";
+  //   window.speechSynthesis.speak(utterance);
+  //   return true;
+  // }
+
+  function speakWithBrowserFallback(text: string): boolean {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return false;
+  }
+
+  window.speechSynthesis.cancel();
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-IN";
+
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
 
   async function playQuestion(prompt: string) {
     setSpeechError("");
     audioRef.current?.pause();
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
 
     try {
-      const response = await fetch(`${API_URL || ""}/api/tts`, {
+      const ttsUrl = API_URL
+        ? `${API_URL.replace(/\/api$/, "")}/api/tts`
+        : "/api/tts";
+      const response = await fetch(ttsUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: prompt, language: "en" }),
@@ -200,6 +240,10 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
       audioRef.current = audio;
       await audio.play();
     } catch (playError) {
+      if (speakWithBrowserFallback(prompt)) {
+        return;
+      }
+
       setSpeechError(
         playError instanceof Error
           ? playError.message

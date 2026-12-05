@@ -1265,12 +1265,18 @@ function useSarvamSpeech(language: string) {
     }
   }
 
+  const fallbackAttemptsRef = useRef(0);
+
   async function generateAndPlay(text: string, id: number) {
     const controller = new AbortController();
     abortRef.current = controller;
 
     try {
-      const apiBase = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "";
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "").replace(
+          /\/api$/,
+          ""
+        ) || "";
       const response = await fetch(`${apiBase}/api/tts`, {
         method: "POST",
         headers: {
@@ -1397,6 +1403,18 @@ function useSarvamSpeech(language: string) {
       }
 
       console.error("Sarvam TTS error:", error);
+
+      if (
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window &&
+        fallbackAttemptsRef.current < 3
+      ) {
+        fallbackAttemptsRef.current += 1;
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = language === "en" ? "en-IN" : `${language}-IN`;
+        window.speechSynthesis.speak(utterance);
+      }
     }
   }
 
