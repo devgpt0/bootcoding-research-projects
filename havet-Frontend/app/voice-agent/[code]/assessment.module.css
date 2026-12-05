@@ -258,3 +258,8 @@
   .meta > div { padding: 12px; }
   .meta strong { font-size: 16px; }
 }
+
+@media (max-width: 359px) {
+  .header { padding: 14px 16px; font-size: 14px; flex-wrap: wrap; gap: 8px; }
+  .statusCard { padding: 24px 16px; }
+}
