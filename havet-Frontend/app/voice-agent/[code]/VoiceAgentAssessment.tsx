@@ -226,6 +226,13 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
   }
     }
 
+    // Unlock/prepare the Audio element synchronously during the user gesture
+    // so mobile browsers (iOS Safari / Android Chrome) allow playback after await.
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.preload = "auto";
+    }
+
     try {
       const ttsUrl = "/api/tts";
       const response = await fetch(ttsUrl, {

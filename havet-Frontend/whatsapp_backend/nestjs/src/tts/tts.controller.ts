@@ -1,7 +1,7 @@
 import { Body, Controller, HttpCode, Post, Res } from '@nestjs/common';
 import { TtsService } from './tts.service';
 
-@Controller('api/tts')
+@Controller(['api/tts', 'tts'])
 export class TtsController {
   constructor(private readonly ttsService: TtsService) {}
 
