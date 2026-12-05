@@ -31,7 +31,19 @@ const rich = (text: string) =>
     i % 2 ? <strong key={i}>{part}</strong> : part
   );
 
-export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
+type LinkStatus = "loading" | "ready" | "expired" | "error";
+
+export default function Chat({
+  startFresh = false,
+  linkStatus = "ready",
+  linkError = "",
+  autoStart = false,
+}: {
+  startFresh?: boolean;
+  linkStatus?: LinkStatus;
+  linkError?: string;
+  autoStart?: boolean;
+}) {
   const [session, setSession] = useState<Session | null>(null);
   const [lang, setLang] = useState(LANGUAGES[0]);
   const [dict, setDict] = useState<Partial<Dict>>(en);
@@ -83,6 +95,11 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
   }
 
   useEffect(() => {
+    if (linkStatus !== "ready") {
+      setSession(null);
+      return () => clearTimeout(typingTimer.current);
+    }
+
     const defaultLanguage = LANGUAGES[0];
 
     changeLang(defaultLanguage.code, true).finally(() => {
@@ -94,11 +111,23 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     });
 
     return () => clearTimeout(typingTimer.current);
-  }, [startFresh]);
+  }, [startFresh, linkStatus]);
 
   useEffect(() => {
     if (session) saveSession(session);
   }, [session]);
+
+  useEffect(() => {
+    if (autoStart && linkStatus === "ready") {
+      setWelcomeDone(true);
+    }
+  }, [autoStart, linkStatus]);
+
+  useEffect(() => {
+    if (autoStart && linkStatus === "ready") {
+      setWelcomeDone(true);
+    }
+  }, [autoStart, linkStatus]);
 
   const started = !!session?.consentAt;
   const done = !!session?.doneAt;
@@ -279,9 +308,11 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
     }
   }
 
+  const welcomeCompleted = welcomeDone || (autoStart && linkStatus === "ready");
+
   const step = done
     ? STEPS.length
-    : !welcomeDone
+    : !welcomeCompleted
       ? 1
       : !languageChosen
         ? 2
@@ -291,33 +322,40 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
             ? 4
             : activeQuestion?.step ?? STEPS.length;
 
-  const title = done
-    ? t("allDone")
-    : !welcomeDone
-      ? t("tapToStart")
-      : !languageChosen
-        ? t("chooseLanguage")
-        : !started
-          ? t("volumeCheck")
-          : !jobDetailsConfirmed
-            ? t("jobDetailsTitle")
-            : review
-            ? t("reviewTitle")
-            : activeQuestion
-              ? t(STEPS[step - 1])
-              : t("reviewTitle");
+  const title =
+    linkStatus === "loading"
+      ? "Loading your interview"
+      : linkStatus === "expired"
+        ? "This link has expired"
+        : linkStatus === "error"
+          ? "Interview link unavailable"
+          : done
+            ? t("allDone")
+            : !welcomeCompleted
+              ? t("tapToStart")
+              : !languageChosen
+                ? t("chooseLanguage")
+                : !started
+                  ? t("volumeCheck")
+                  : !jobDetailsConfirmed
+                    ? t("jobDetailsTitle")
+                    : review
+                      ? t("reviewTitle")
+                      : activeQuestion
+                        ? t(STEPS[step - 1])
+                        : t("reviewTitle");
 
   const isFilled = (n: number) =>
     done ||
-    (!welcomeDone && n === 1) ||
-    (welcomeDone && !languageChosen && n < 2) ||
+    (!welcomeCompleted && n === 1) ||
+    (welcomeCompleted && !languageChosen && n < 2) ||
     (languageChosen && !started && n < 3) ||
     (started && !jobDetailsConfirmed && n < 4) ||
     (started && jobDetailsConfirmed && (!activeQuestion || n < step));
 
   const isCurrent = (n: number) =>
-    (!welcomeDone && n === 1) ||
-    (welcomeDone && !languageChosen && n === 2) ||
+    (!welcomeCompleted && n === 1) ||
+    (welcomeCompleted && !languageChosen && n === 2) ||
     (languageChosen && !started && n === 3) ||
     (started && !jobDetailsConfirmed && n === 4) ||
     (started && jobDetailsConfirmed && n === step);
@@ -568,7 +606,25 @@ export default function Chat({ startFresh = false }: { startFresh?: boolean }) {
           aria-live="polite"
           aria-busy={!session}
         >
-          {!session ? (
+          {linkStatus === "loading" ? (
+            <InterviewLinkMessage
+              title="Loading your interview"
+              message="Please wait while we verify your invitation."
+              role="status"
+            />
+          ) : linkStatus === "expired" ? (
+            <InterviewLinkMessage
+              title="This link has expired"
+              message="Please request a new invitation."
+              role="alert"
+            />
+          ) : linkStatus === "error" ? (
+            <InterviewLinkMessage
+              title="We couldn't open your interview"
+              message={linkError || "Please try opening your invitation again."}
+              role="alert"
+            />
+          ) : !session ? (
             <Dots />
           ) : done ? (
             <>
@@ -761,6 +817,38 @@ function Incoming({
 
       {children}
     </div>
+  );
+}
+
+function InterviewLinkMessage({
+  title,
+  message,
+  role,
+}: {
+  title: string;
+  message: string;
+  role: "status" | "alert";
+}) {
+  return (
+    <section className="welcome" role={role}>
+      <div className="welcome-content">
+        <div className="welcome-mark">
+          <img src="/logo.svg" alt="" width={42} height={42} />
+        </div>
+        <h2>{title}</h2>
+        <p className="welcome-intro">{message}</p>
+        <div className="welcome-meta">
+          <div className="welcome-meta-item">
+            <span>Company</span>
+            <strong>{COMPANY}</strong>
+          </div>
+          <div className="welcome-meta-item">
+            <span>Role</span>
+            <strong>{INTERVIEW.role}</strong>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
