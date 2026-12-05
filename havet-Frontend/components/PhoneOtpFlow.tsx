@@ -11,7 +11,8 @@ const COUNTRIES = [
 const RESEND_SECONDS = 30;
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
 
-type View = "phone" | "otp" | "validating" | "link-error" | "interview";
+type View = "phone" | "otp" | "interview";
+type LinkStatus = "loading" | "ready" | "expired" | "error";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -71,11 +72,14 @@ async function postJson(path: string, body: Record<string, string>) {
 }
 
 export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }) {
-  const [view, setView] = useState<View>(sessionToken ? "validating" : "phone");
+  const [view, setView] = useState<View>(sessionToken !== undefined ? "interview" : "phone");
   const [cc, setCc] = useState("+91");
   const [num, setNum] = useState("");
   const [phoneErr, setPhoneErr] = useState("");
   const [linkErr, setLinkErr] = useState("");
+  const [linkStatus, setLinkStatus] = useState<LinkStatus>(
+    sessionToken !== undefined ? "loading" : "ready",
+  );
   const [submittedPhone, setSubmittedPhone] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
@@ -91,33 +95,57 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
   useEffect(() => setMounted(true), []);
 
   useEffect(() => {
-    if (!sessionToken) return;
+    if (sessionToken === undefined) return;
     let active = true;
+    const controller = new AbortController();
+    let storageError = false;
+
+    try {
+      window.sessionStorage.setItem("candidate_session_token", sessionToken);
+    } catch {
+      storageError = true;
+    }
 
     void (async () => {
       try {
         const response = await fetch(`${getApiUrl()}/candidate-flow/session`, {
           headers: { Authorization: `Bearer ${sessionToken}` },
           cache: "no-store",
+          signal: controller.signal,
         });
         const payload: unknown = await response.json().catch(() => null);
+        if (response.status === 401 || response.status === 403) {
+          if (active) {
+            setLinkErr("This link has expired. Please request a new invitation.");
+            setLinkStatus("expired");
+          }
+          return;
+        }
         if (!response.ok) {
           throw new Error(responseMessage(payload, "This interview link is invalid or expired."));
         }
-        if (!isRecord(payload) || payload.status !== "permissions_pending") {
-          throw new Error("This interview link is no longer available. Please ask for a new link.");
+        if (!isRecord(payload)) {
+          throw new Error("The backend returned an invalid session.");
         }
-        if (active) setView("interview");
+        if (active) {
+          if (storageError) {
+            setLinkErr("Your browser could not save this invitation for refresh.");
+            setLinkStatus("error");
+          } else {
+            setLinkStatus("ready");
+          }
+        }
       } catch (error) {
         if (active) {
           setLinkErr(errorText(error));
-          setView("link-error");
+          setLinkStatus("error");
         }
       }
     })();
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [sessionToken]);
 
@@ -217,24 +245,20 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
     }
   }
 
+  if (sessionToken !== undefined) {
+    return (
+      <Chat
+        key="whatsapp-interview"
+        startFresh
+        linkStatus={linkStatus}
+        linkError={linkErr}
+        autoStart
+      />
+    );
+  }
+
   return (
     <>
-      {view === "validating" && (
-        <section className="view on">
-          <div className="otp-card">
-            <h2>Opening your interview</h2>
-            <p>Please wait while we verify your link.</p>
-          </div>
-        </section>
-      )}
-      {view === "link-error" && (
-        <section className="view on">
-          <div className="otp-card">
-            <h2>Interview link unavailable</h2>
-            <p className="err" role="alert">{linkErr}</p>
-          </div>
-        </section>
-      )}
       {view === "phone" && (
         <section className="view on" aria-labelledby="hint">
           <form className={`phone${phoneErr ? " bad" : ""}`} onSubmit={sendCode} noValidate>

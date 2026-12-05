@@ -1,4 +1,4 @@
-
+import HomeEntry from "@/components/HomeEntry";
 import PhoneOtpFlow from "@/components/PhoneOtpFlow";
 import SiteNav from "@/components/SiteNav";
 
@@ -15,9 +15,11 @@ export default async function Home({
 	searchParams: Promise<{ token?: string | string[] }>;
 }) {
 	const search = await searchParams;
-	const token = Array.isArray(search.token) ? search.token[0] : search.token;
+	const tokenParam = Array.isArray(search.token) ? search.token[0] : search.token;
+	const sessionToken = search.token === undefined ? null : tokenParam ?? "";
 
 	return (
+		<HomeEntry sessionTokenFromUrl={sessionToken}>
 		<div className="page">
 			<div className="bg" aria-hidden="true" />
 
@@ -31,7 +33,7 @@ export default async function Home({
 				</p>
 
 				<div className="stage">
-					<PhoneOtpFlow sessionToken={token} />
+					<PhoneOtpFlow />
 				</div>
 
 				<section className="pipe" aria-label="How Havet narrows a role">
@@ -52,5 +54,6 @@ export default async function Home({
 
 			<footer>© 2026 Havet AI Pvt. Ltd. Verify your number through WhatsApp.</footer>
 		</div>
+		</HomeEntry>
 	);
 }
