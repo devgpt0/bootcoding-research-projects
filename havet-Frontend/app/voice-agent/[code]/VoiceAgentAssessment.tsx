@@ -221,9 +221,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
     }
 
     try {
-      const ttsUrl = API_URL
-        ? `${API_URL.replace(/\/api$/, "")}/api/tts`
-        : "/api/tts";
+      const ttsUrl = "/api/tts";
       const response = await fetch(ttsUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
