@@ -44,7 +44,7 @@
   "voiceCheckIntro": "Got it, continuing in {language}. Before we start, let's check your sound.",
   "volumeSample": "This is a quick sound check. Can you hear me clearly?",
   "playSound": "Play sound",
-  "couldHear": "Can you hear it?",
+  "couldHear": "Can you hear me clearly ?",
   "volumeRetry": "Please increase your device volume, then play the sound again.",
   "qName": "What is your **full name**?",
   "qPhone": "What is your **mobile number**?",

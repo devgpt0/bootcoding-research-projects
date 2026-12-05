@@ -1,4 +1,4 @@
-code package.json:root {
+:root {
   --orange: #ec6337;
   --green: #128c5e;
   --green-dark: #0d7a51;
@@ -207,3 +207,114 @@ button:disabled { opacity: .45; cursor: default; }
 @media (min-width: 480px) { .sheet { border-radius: 16px 16px 12px 12px; } }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+
+/* Responsive improvements */
+@media (max-width: 479px) {
+  .frame {
+    width: 100%;
+    min-width: 0;
+    height: 100dvh;
+    height: 100svh;
+    margin: 0;
+  }
+
+  .top {
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+
+  .chat {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .in {
+    width: 100%;
+    max-width: min(300px, 88%);
+  }
+
+  .out {
+    max-width: min(280px, 88%);
+  }
+
+  .tray {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+  }
+
+  .sheet {
+    width: 100%;
+    max-width: 100%;
+    max-height: 80dvh;
+    max-height: 80svh;
+  }
+}
+
+@media (max-width: 359px) {
+  .top {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .brand h1 {
+    font-size: 13px;
+  }
+
+  .brand p {
+    font-size: 11px;
+  }
+
+  .chat {
+    padding: 12px 10px 6px;
+    gap: 8px;
+  }
+
+  .card {
+    padding: 12px 10px;
+  }
+
+  .langs {
+    gap: 6px;
+  }
+
+  .lang {
+    padding: 0 8px;
+    font-size: 14px;
+  }
+
+  .tray {
+    max-height: 65%;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+
+  .round {
+    width: 44px;
+    height: 44px;
+  }
+
+  .shelves {
+    gap: 5px;
+  }
+}
+
+@media (max-height: 600px) {
+  .chat {
+    padding-top: 10px;
+    gap: 7px;
+  }
+
+  .tray {
+    max-height: 55%;
+  }
+
+  .done {
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .done-tick {
+    margin-top: 8px;
+    margin-bottom: 16px;
+  }
+}

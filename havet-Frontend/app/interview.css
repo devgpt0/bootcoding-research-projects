@@ -166,7 +166,7 @@
 .interview-ui .voice-check-actions button:disabled { opacity: .45; }
 .interview-ui .turn { display: flex; flex-direction: column; gap: 10px; }
 .interview-ui .in {
-  align-self: flex-start; width: 100%; max-width: 300px; padding: 12px;
+  align-self: flex-start; width: 100%; max-width: min(300px, 88%); padding: 12px;
   border-radius: 10px; background: var(--bubble);
 }
 .interview-ui .in > p { overflow-wrap: anywhere; }
@@ -176,7 +176,7 @@
 .interview-ui .who b { font-weight: 600; }
 .interview-ui .who .icon-btn { margin: -8px; margin-inline-start: auto; color: var(--green); }
 .interview-ui .out {
-  align-self: flex-end; max-width: 280px; padding: 8px 10px 5px;
+  align-self: flex-end; max-width: min(280px, 85%); padding: 8px 10px 5px;
   border-radius: 10px; border-end-end-radius: 2px; background: var(--reply);
   overflow-wrap: anywhere; white-space: pre-wrap;
 }
@@ -229,7 +229,7 @@
 .interview-ui .card h2 { margin-bottom: 10px; font-size: 15px; font-weight: 600; }
 .interview-ui .langs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .interview-ui .lang {
-  min-height: 48px; padding: 0 12px;
+  min-width: 0; min-height: 48px; padding: 0 12px;
   display: flex; align-items: center; justify-content: space-between;
   border: 1px solid var(--line); border-radius: 10px; background: #fff;
 }
@@ -305,6 +305,7 @@
 .interview-ui .sheet {
   position: fixed; inset: auto 0 var(--gap); margin: 0 auto; padding: 0; border: 0;
   width: var(--frame-w); max-width: none; max-height: calc(80dvh - var(--gap));
+  overflow-y: auto; overscroll-behavior: contain;
   border-radius: 16px 16px 0 0; background: #fff; color: var(--ink);
 }
 .interview-ui .sheet::backdrop { background: #0006; }
@@ -317,15 +318,11 @@
 
 @media (prefers-reduced-motion: reduce) { .interview-ui * { animation: none !important; } }
 
-html,
-body {
-  overflow: hidden !important;
-  scrollbar-width: none !important;
-}
-
-html::-webkit-scrollbar,
-body::-webkit-scrollbar {
-  display: none !important;
+@media (max-width: 359px) {
+  .interview-ui .language-options,
+  .interview-ui .welcome-meta { grid-template-columns: 1fr; }
+  .interview-ui .sound-play { min-height: 150px; gap: 18px; }
+  .interview-ui .shelves { gap: 6px; }
 }
 
 .interview-ui {
