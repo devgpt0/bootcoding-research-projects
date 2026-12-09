@@ -133,6 +133,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
   const [speechError, setSpeechError] = useState("");
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioUrlRef = useRef<string | null>(null);
+  const fallbackAttemptsRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -174,17 +175,67 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
     () => () => {
       audioRef.current?.pause();
       if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
+      }
     },
     [],
   );
+
+  // function speakWithBrowserFallback(text: string): boolean {
+  //   if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+  //     return false;
+  //   }
+  //   if (fallbackAttemptsRef.current >= 3) {
+  //     return false;
+  //   }
+
+  //   fallbackAttemptsRef.current += 1;
+  //   window.speechSynthesis.cancel();
+  //   const utterance = new SpeechSynthesisUtterance(text);
+  //   utterance.lang = "en-IN";
+  //   window.speechSynthesis.speak(utterance);
+  //   return true;
+  // }
+
+  function speakWithBrowserFallback(text: string): boolean {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    return false;
+  }
+
+  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
+
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = "en-IN";
+
+  window.speechSynthesis.speak(utterance);
+  return true;
+}
 
   async function playQuestion(prompt: string) {
     setSpeechError("");
     audioRef.current?.pause();
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+    window.speechSynthesis.cancel();
+  }
+    }
+
+    // Unlock/prepare the Audio element synchronously during the user gesture
+    // so mobile browsers (iOS Safari / Android Chrome) allow playback after await.
+    if (!audioRef.current) {
+      audioRef.current = new Audio();
+      audioRef.current.preload = "auto";
+    }
 
     try {
-      const response = await fetch(`${API_URL || ""}/api/tts`, {
+      const ttsUrl = "/api/tts";
+      const response = await fetch(ttsUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: prompt, language: "en" }),
@@ -196,10 +247,21 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
 
       const url = URL.createObjectURL(await response.blob());
       audioUrlRef.current = url;
-      const audio = new Audio(url);
-      audioRef.current = audio;
+      if (!audioRef.current) {
+        audioRef.current = new Audio();
+      }
+      const audio = audioRef.current;
+      audio.src = url;
       await audio.play();
     } catch (playError) {
+      if (playError instanceof DOMException && playError.name === "NotAllowedError") {
+        setSpeechError("Tap 'Listen to question' to play audio on mobile.");
+        return;
+      }
+      if (speakWithBrowserFallback(prompt)) {
+        return;
+      }
+
       setSpeechError(
         playError instanceof Error
           ? playError.message
