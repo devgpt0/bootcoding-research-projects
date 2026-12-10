@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COMPANY, HELP_PHONE, INTERVIEW, VERIFIED } from "@/lib/config";
 import { en, findLanguage, LANGUAGES, translator, type Dict, type T } from "@/lib/i18n";
+import hi from "@/locales/hi.json";
 import { QUESTIONS, STEPS, type Answer, type Question } from "@/lib/questions";
 import { loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
 import Composer from "./Composer";
@@ -45,8 +46,8 @@ export default function Chat({
   autoStart?: boolean;
 }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [lang, setLang] = useState(LANGUAGES[0]);
-  const [dict, setDict] = useState<Partial<Dict>>(en);
+  const [lang, setLang] = useState(findLanguage("hi")!);
+  const [dict, setDict] = useState<Partial<Dict>>(hi);
   const [sheet, setSheet] = useState<"lang" | "help" | null>(null);
   const [typing, setTyping] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
@@ -121,7 +122,7 @@ export default function Chat({
       return () => clearTimeout(typingTimer.current);
     }
 
-    const defaultLanguage = LANGUAGES[0];
+    const defaultLanguage = findLanguage("hi")!;
 
     changeLang(defaultLanguage.code, true).finally(() => {
       if (startFresh) {
