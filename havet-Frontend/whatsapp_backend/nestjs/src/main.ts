@@ -11,8 +11,10 @@ for (const envPath of envPaths) {
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  const frontendOrigin = process.env.FRONTEND_URL?.trim().replace(/\/+$/, '');
   app.enableCors({
     origin: [
+      ...(frontendOrigin ? [frontendOrigin] : []),
       /^http:\/\/(localhost|127\.0\.0\.1):(3000|3001|3010)$/,
       /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}:(3000|3001|3010)$/,
     ],

@@ -1,6 +1,6 @@
-import { readFileSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, InternalServerErrorException, Param, Post, Query } from '@nestjs/common';
 import { CandidateFlowService } from './candidate-flow.service';
 
 @Controller('candidate-flow')
@@ -59,7 +59,11 @@ export class CandidateFlowController {
 
   @Get('role-questions')
   roleQuestions(@Query('role') role?: string) {
-    const filePath = join(__dirname, 'questions.json');
+    const filePath = [
+      join(__dirname, 'questions.json'),
+      join(process.cwd(), 'src', 'questions.json'),
+    ].find(existsSync);
+    if (!filePath) throw new InternalServerErrorException('Role questions data file could not be found');
     const raw = readFileSync(filePath, 'utf8');
     const data = JSON.parse(raw) as {
       roles?: Array<{ role: string; questions: unknown[] }>;

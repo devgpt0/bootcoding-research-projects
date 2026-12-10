@@ -16,7 +16,7 @@ import Database from 'better-sqlite3';
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { WhatsAppError, WhatsAppService } from './whatsapp.service';
+import { WhatsAppService } from './whatsapp.service';
 
 type Stage = 'OTP_SENT' | 'INVITED' | 'LINK_SENT' | 'QUESTIONS' | 'ASSESSMENT' | 'DONE' | 'DECLINED';
 type Language = 'en' | 'hi';
@@ -363,47 +363,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException(`Invalid code. ${MAX_ATTEMPTS - session.otpAttempts} attempts left`);
     }
 
-    const inviteButtonTemplate = process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE?.trim();
-    const inviteTemplate = process.env.WHATSAPP_INVITE_TEMPLATE?.trim();
-    if (!inviteButtonTemplate && !inviteTemplate) {
-      throw new BadGatewayException('WhatsApp invitation template is not configured');
-    }
-
     const sessionToken = this.newSessionToken();
-    let inviteMessageId = 'unknown';
-    try {
-      if (inviteButtonTemplate) {
-        const result = await this.wa.sendInviteButtonTemplate(
-          phone,
-          session.name,
-          session.company || this.companyName(),
-          inviteButtonTemplate,
-          process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
-        );
-        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
-      } else if (inviteTemplate) {
-        const result = await this.wa.sendInviteTemplate(
-          phone,
-          session.name,
-          inviteTemplate,
-          process.env.WHATSAPP_INVITE_TEMPLATE_LANG?.trim() || 'en_US',
-        );
-        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
-      } else {
-        throw new BadGatewayException('WhatsApp invitation template is not configured');
-      }
-    } catch (error) {
-      const code = error instanceof WhatsAppError ? error.code : undefined;
-      throw new BadGatewayException(
-        `Could not send WhatsApp invitation template${code ? ` (Meta error ${code})` : ''}. Please check the template configuration and try again.`,
-      );
-    }
-
-    console.log('[WhatsApp invite] send result', {
-      phone: this.maskPhone(phone),
-      messageId: inviteMessageId,
-      accepted: true,
-    });
     session.stage = 'INVITED';
     session.otpHash = undefined;
     session.otpExpires = undefined;
@@ -429,93 +389,12 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
   async handleIncoming(from: string, msg: { type: string; text?: string; buttonId?: string }) {
     const phone = this.wa.normalizePhone(from);
-    console.log('[WhatsApp webhook] phone normalized', { phone: this.maskPhone(phone) });
     const session = this.findLatestByPhone(phone);
     if (!session) {
-      console.log('[WhatsApp webhook] candidate flow not found', {
-        phone: this.maskPhone(phone),
-      });
       return;
     }
     const flowId = `${this.maskPhone(session.phone)}:${session.createdAt}`;
-    console.log('[WhatsApp webhook] candidate flow found', {
-      flowId,
-      stage: session.stage,
-    });
-    const canSendAssessmentLink =
-      session.stage === 'INVITED' || session.stage === 'LINK_SENT' || session.stage === 'QUESTIONS';
-    if (!canSendAssessmentLink) {
-      console.log('[WhatsApp webhook] candidate flow is not awaiting invite reply', {
-        flowId,
-        stage: session.stage,
-      });
-      return;
-    }
-    console.log('[WhatsApp webhook] handling reply', {
-      flowId,
-      type: msg.type,
-      buttonId: msg.buttonId || 'none',
-    });
-
-    if (msg.type === 'text' && msg.text?.trim()) {
-      return this.wa.sendButtons(
-        from,
-        `Hello ${session.name}, ${this.companyName()} has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
-        [
-          { id: 'interested', title: "Yes, I'm Interested" },
-          { id: 'not_now', title: 'No, Not now' },
-        ],
-      );
-    }
-
-    if (msg.type !== 'button') return;
-    if (msg.buttonId === 'not_now') {
-      session.stage = 'DECLINED';
-      session.interested = false;
-      this.save(session);
-      return this.wa.sendText(from, 'No problem. Thanks for letting us know. We wish you the best with your job search.');
-    }
-    if (msg.buttonId !== 'interested') return;
-
-    const previousLinkTokenHash = session.linkTokenHash;
-    const previousStage = session.stage;
-    const previousInterested = session.interested;
-    const sessionToken = this.newSessionToken();
-    // If the candidate has already started the assessment, preserve that stage and
-    // their saved answers. The newly issued token still resolves to the same session.
-    if (session.stage === 'INVITED') session.stage = 'LINK_SENT';
-    session.interested = true;
-    session.linkTokenHash = this.hashSessionToken(sessionToken);
-    this.save(session);
-
-    const message = [
-      'Great, thanks for confirming!',
-      '',
-      `Havet would like you to do a quick skill check for the ${this.displayRole(session.role)} role.`,
-      '',
-      'It takes about 5-10 minutes; just answer a few questions in your own words.',
-      '',
-      `Tap here to begin: ${this.frontendUrl(sessionToken)}`,
-      '',
-      'Thanks!',
-    ].join('\n');
-
-    try {
-      console.log('[WhatsApp webhook] sending assessment link text', { flowId });
-      const result = await this.wa.sendText(from, message);
-      console.log('[WhatsApp webhook] assessment link send result', {
-        flowId,
-        messageId: result?.messages?.[0]?.id || 'unknown',
-        accepted: true,
-      });
-      return result;
-    } catch (error) {
-      session.stage = previousStage;
-      session.interested = previousInterested;
-      session.linkTokenHash = previousLinkTokenHash;
-      this.save(session);
-      throw error;
-    }
+    this.log.log('Ignoring inbound WhatsApp message; OTP-only messaging is enabled', { flowId, type: msg.type });
   }
 
   getAssessment(code: string) {
@@ -575,15 +454,6 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     }
     if (session.answers.length !== QUESTIONS.length) {
       throw new BadRequestException(`Answer all ${QUESTIONS.length} questions before submitting`);
-    }
-
-    try {
-      await this.wa.sendText(
-        session.phone,
-        `Thank you ${session.name}! Your responses have been submitted. The ${this.companyName()} team will get back to you soon.`,
-      );
-    } catch {
-      throw new BadGatewayException('Assessment could not be submitted because the WhatsApp thank-you message failed');
     }
 
     session.stage = 'DONE';
