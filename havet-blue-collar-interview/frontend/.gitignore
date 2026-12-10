@@ -1,0 +1,14 @@
+node_modules
+.next
+next-env.d.ts
+.env
+.next-dev/
+data/applications/
+dist/
+*.bak
+tsconfig.tsbuildinfo
+.next-dev/
+data/applications/
+dist/
+*.bak
+tsconfig.tsbuildinfo

@@ -1,0 +1,22 @@
+import { config } from 'dotenv';
+import * as fs from 'fs';
+import * as path from 'path';
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from './app.module';
+
+const backendEnvPath = path.resolve(__dirname, '../../.env');
+if (fs.existsSync(backendEnvPath)) config({ path: backendEnvPath });
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  app.enableCors({
+    origin: [
+      /^http:\/\/(localhost|127\.0\.0\.1):3010$/,
+      /^http:\/\/192\.168\.\d{1,3}\.\d{1,3}:3010$/,
+    ],
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization'],
+  });
+  await app.listen(Number(process.env.PORT || 8000));
+}
+bootstrap();

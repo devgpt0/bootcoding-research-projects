@@ -1,0 +1,38 @@
+{
+  "roles": [
+    {
+      "role": "Warehouse Associate",
+      "questions": [
+        {
+          "id": "fullName",
+          "type": "voice",
+          "text": "What is your **full name**?"
+        },
+        {
+          "id": "experience",
+          "type": "voice",
+          "text": "Could you tell me about your **work experience**?"
+        },
+        {
+          "id": "location",
+          "type": "choice",
+          "text": "The job is based in **{location}**. Are you comfortable working at this location?",
+          "options": [
+            { "id": "yes", "icon": "✓", "labelKey": "yes" },
+            { "id": "no", "icon": "×", "labelKey": "no" }
+          ]
+        },
+        {
+          "id": "roleQuestion1",
+          "type": "voice",
+          "text": "How would you make sure several orders are packed accurately when you are working under time pressure?"
+        },
+        {
+          "id": "roleQuestion2",
+          "type": "voice",
+          "text": "What would you do if you found a damaged product while preparing an order?"
+        }
+      ]
+    }
+  ]
+}
