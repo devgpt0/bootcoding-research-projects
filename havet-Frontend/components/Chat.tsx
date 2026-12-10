@@ -56,6 +56,26 @@ export default function Chat({
   const [sendError, setSendError] = useState(false);
   const [justDone, setJustDone] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [questions, setQuestions] = useState<Question[]>(QUESTIONS);
+
+  useEffect(() => {
+    let active = true;
+    void fetch(`/api/questions?role=${encodeURIComponent(INTERVIEW.role)}`, {
+      cache: "no-store",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { questions?: Question[] } | null) => {
+        if (active && Array.isArray(data?.questions) && data.questions.length > 0) {
+          setQuestions(data.questions);
+        }
+      })
+      .catch(() => {
+        // Keep default fallback questions if API is unreachable.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const end = useRef<HTMLDivElement>(null);
   const wantedLang = useRef("en");
@@ -63,6 +83,7 @@ export default function Chat({
   const spokenLanguagePrompt = useRef("");
   const spokenLanguageConfirmation = useRef("");
   const spokenCompletion = useRef(false);
+  const spokenReview = useRef("");
   const spokenJobDetails = useRef("");
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -133,19 +154,19 @@ export default function Chat({
   const done = !!session?.doneAt;
   const answers = session?.answers ?? {};
 
-  // Always select the next unanswered predefined question.
-  const current = QUESTIONS.find((q) => !answers[q.id]);
+  // Always select the next unanswered question.
+  const current = questions.find((q) => !answers[q.id]);
 
   const editing = editingId
-    ? QUESTIONS.find((q) => q.id === editingId)
+    ? questions.find((q) => q.id === editingId)
     : undefined;
 
   const activeQuestion = editing ?? current;
   const review = started && !done && !current && !editing;
 
   const answered = current
-    ? QUESTIONS.slice(0, QUESTIONS.indexOf(current))
-    : QUESTIONS;
+    ? questions.slice(0, questions.indexOf(current))
+    : questions;
 
   useEffect(() => {
     if (started && !done) {
@@ -365,12 +386,18 @@ export default function Chat({
   // This keeps the dynamic interview questions in the candidate's language.
   const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
 
-  const questionText = (q: Question) =>
-    t(q.prompt, {
-      location: INTERVIEW.location,
-      question1: t("roleQuestion1"),
-      question2: t("roleQuestion2"),
-    });
+  const questionText = (q: Question) => {
+    if (q.text) {
+      return q.text.replaceAll("{location}", INTERVIEW.location);
+    }
+    return q.prompt
+      ? t(q.prompt, {
+          location: INTERVIEW.location,
+          question1: t("roleQuestion1"),
+          question2: t("roleQuestion2"),
+        })
+      : "";
+  };
 
   // Read the language-selection question using TTS.
   useEffect(() => {
@@ -407,7 +434,7 @@ export default function Chat({
       })
     );
 
-    const message = [ voiceCheckIntro]
+    const message = [voiceCheckIntro, plain(t("playSoundInstruction"))]
       .filter(Boolean)
       .join(". ");
 
@@ -435,7 +462,11 @@ export default function Chat({
   useEffect(() => {
     if (!started || jobDetailsConfirmed || !speak.available || spokenJobDetails.current === lang.code) return;
 
-    if (speak.say(plain(jobDetailsSpeech))) {
+    if (
+      speak.say(
+        `${plain(jobDetailsSpeech)}. ${plain(t("looksRightContinueInstruction"))}`
+      )
+    ) {
       spokenJobDetails.current = lang.code;
     }
   }, [started, jobDetailsConfirmed, jobDetailsSpeech, lang.code, speak.available]);
@@ -470,6 +501,20 @@ export default function Chat({
     speak.available,
   ]);
 
+  // Speak the final answers review message automatically when the review screen appears.
+  useEffect(() => {
+    if (!review) {
+      spokenReview.current = "";
+      return;
+    }
+
+    if (!speak.available || spokenReview.current === lang.code) return;
+
+    if (speak.say(plain(t("reviewPrompt")))) {
+      spokenReview.current = lang.code;
+    }
+  }, [review, lang.code, speak.available]);
+
   // Read all completion messages after the completion screen renders.
   useEffect(() => {
     if (
@@ -483,9 +528,10 @@ export default function Chat({
 
     const timer = window.setTimeout(() => {
       const completionMessage = [
-        t("completionThanks"),
+        // t("completionThanks"),
         t("msgThanks"),
         t("msgShared"),
+        t("checkAnswersPrompt"),
       ]
         .map((message) => plain(message))
         .filter(Boolean)
@@ -674,6 +720,7 @@ export default function Chat({
               englishLanguage={ENGLISH_LANGUAGE_NAMES[lang.code]}
               t={t}
               onPlaySound={() => speak.say(plain(t("volumeSample")))}
+              onRetrySound={() => speak.say(plain(t("volumeRetry")))}
               onConfirm={start}
             />
           ) : !jobDetailsConfirmed ? (
@@ -724,6 +771,7 @@ export default function Chat({
                   t("reviewPrompt"),
                   (
                     <ReviewAnswers
+                      questions={questions}
                       answers={answers}
                       t={t}
                       onEdit={editAnswer}
@@ -975,12 +1023,14 @@ function VoiceCheckScreen({
   englishLanguage,
   t,
   onPlaySound,
+  onRetrySound,
   onConfirm,
 }: {
   language: string;
   englishLanguage: string;
   t: T;
   onPlaySound: () => void;
+  onRetrySound: () => void;
   onConfirm: () => void;
 }) {
   const [played, setPlayed] = useState(false);
@@ -1026,6 +1076,7 @@ function VoiceCheckScreen({
           onClick={() => {
             setPlayed(false);
             setRetry(true);
+            onRetrySound();
           }}
         >
           × {t("no")}
@@ -1044,19 +1095,21 @@ function VoiceCheckScreen({
 }
 
 function ReviewAnswers({
+  questions,
   answers,
   t,
   onEdit,
 }: {
+  questions: Question[];
   answers: Record<string, Answer>;
   t: T;
   onEdit: (q: Question) => void;
 }) {
   return (
     <div className="review-card">
-      {QUESTIONS.map((q) => {
+      {questions.map((q) => {
         const answer = answers[q.id];
-        const label = t(STEPS[q.step - 1]);
+        const label = t(STEPS[q.step - 1] ?? "interviewStep1");
 
         const option =
           q.type === "choice"

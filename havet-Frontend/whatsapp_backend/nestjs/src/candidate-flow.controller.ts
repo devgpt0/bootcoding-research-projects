@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
 import { CandidateFlowService } from './candidate-flow.service';
 
@@ -53,6 +55,26 @@ export class CandidateFlowController {
   @Get('questions')
   questions(@Headers('authorization') authorization?: string) {
     return this.flow.questions(authorization);
+  }
+
+  @Get('role-questions')
+  roleQuestions(@Query('role') role?: string) {
+    const filePath = join(__dirname, 'questions.json');
+    const raw = readFileSync(filePath, 'utf8');
+    const data = JSON.parse(raw) as {
+      roles?: Array<{ role: string; questions: unknown[] }>;
+    };
+    const roles = data.roles ?? [];
+    const normalized = role?.trim().toLowerCase();
+    const matched =
+      (normalized
+        ? roles.find((r) => r.role.toLowerCase() === normalized)
+        : undefined) ?? roles[0];
+
+    return {
+      role: matched?.role ?? role ?? '',
+      questions: matched?.questions ?? [],
+    };
   }
 
   @Post('submit')

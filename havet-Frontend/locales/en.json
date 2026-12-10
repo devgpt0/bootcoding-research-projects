@@ -1,4 +1,3 @@
-
 {
   "subtitle": "Voice interview",
   "interviewSubtitle": "Voice interview",
@@ -20,10 +19,10 @@
   "interviewStep5": "Interview question 2",
   "review": "Check and send",
   "reviewTitle": "Check answers",
-  "reviewPrompt": "Here's what I have. Please check that your answers are right.",
+  "reviewPrompt": "Here are your answers. Please check that they are correct.",
   "looksRight": "Looks right, continue",
   "edit": "Edit",
-  "completionThanks": "Thank you for completing the assessment.",
+  "completionThanks": "Thank you ",
   "allDone": "All done",
   "hello": "Hello! I am **Maaya**, the automated assistant for **{company}**.",
   "intro": "This is for the **{role}** job. There are **5 short questions**.",
@@ -100,11 +99,14 @@
   "newPerson": "Someone else using this phone? Start here",
   "helpText": "Tap the microphone to record your answers. The assistant reads each interview question aloud.",
   "voiceHelp": "The assistant reads each question aloud. Tap the microphone to record your answer.",
-  "call": "Call for help"
-,
+  "call": "Call for help",
   "jobDetailsTitle": "Job details",
   "locationLabel": "Location",
   "jobDetailsIntro": "Before we begin, here is the job you are being considered for.",
   "salaryLabel": "Salary",
-  "shiftLabel": "Shift"
+  "shiftLabel": "Shift",
+  "soundCheckFailure": "Please increase your device volume, then play the sound again.",
+  "checkAnswersPrompt": "Please check the answers.",
+  "playSoundInstruction": "Please click the Play Sound button to hear the audio.",
+  "looksRightContinueInstruction": "Click on \"Looks right, continue\" for the next step."
 }

@@ -10,18 +10,23 @@ export type Answer = {
 };
 export type Answers = Record<string, Answer>;
 
-type Base = { id: string; step: number; prompt: Key };
+type Base = { id: string; step: number; prompt?: Key; text?: string };
 export type Question = Base & (
   | { type: "choice"; options: { id: string; icon: string; label: Key }[] }
   | { type: "voice" }
 );
 
+export type RawRoleQuestion = {
+  id: string;
+  type: "voice" | "choice";
+  text: string;
+  options?: Array<{ id: string; icon: string; labelKey: Key }>;
+};
+
 export const STEPS: Key[] = ["tapToStart", "chooseLanguage", "volumeCheck", "jobDetailsTitle", "interviewStep1", "interviewStep2", "interviewStep3", "interviewStep4", "interviewStep5"];
 export const MAX_PICK = 9;
 
-// The interview is intentionally configured in one place. Replace the role,
-// location, and final two prompts here for another job opening.
-export const QUESTIONS: Question[] = [
+export const DEFAULT_QUESTIONS: Question[] = [
   { id: "fullName", step: 5, type: "voice", prompt: "qName" },
   { id: "experience", step: 6, type: "voice", prompt: "qWorkExperience" },
   {
@@ -34,6 +39,33 @@ export const QUESTIONS: Question[] = [
   { id: "roleQuestion1", step: 8, type: "voice", prompt: "qRole1" },
   { id: "roleQuestion2", step: 9, type: "voice", prompt: "qRole2" },
 ];
+
+export const QUESTIONS: Question[] = DEFAULT_QUESTIONS;
+
+export function buildDynamicQuestions(raw: RawRoleQuestion[]): Question[] {
+  return raw.map((q, index) => {
+    const step = 5 + index;
+    if (q.type === "choice" && Array.isArray(q.options)) {
+      return {
+        id: q.id,
+        step,
+        type: "choice",
+        text: q.text,
+        options: q.options.map((o) => ({
+          id: o.id,
+          icon: o.icon,
+          label: o.labelKey,
+        })),
+      };
+    }
+    return {
+      id: q.id,
+      step,
+      type: "voice",
+      text: q.text,
+    };
+  });
+}
 
 export function isValid(q: Question, a: Answer | undefined, hasAudio = !!a?.audio): boolean {
   if (!a || typeof a !== "object") return false;
