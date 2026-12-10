@@ -1,9 +1,9 @@
 
-/** Change the employer here. The role name lives in locales/*.json ("role"). */
+/** The role name lives in locales/*.json ("role"). */
 export const COMPANY = "Havet AI";
 
 export const INTERVIEW = {
-  role: "Warehouse Associate",
+  role: "Warehouse",
   location: "Pune",
   salary: process.env.NEXT_PUBLIC_INTERVIEW_SALARY ?? "",
   shift: process.env.NEXT_PUBLIC_INTERVIEW_SHIFT ?? "",

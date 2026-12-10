@@ -10,14 +10,18 @@ from twilio.rest.content.v1 import ContentList
 ENV_PATH = Path(__file__).resolve().parent / ".env"
 CONTENT_SID_KEY = "TWILIO_ASSESSMENT_CONTENT_SID"
 TEMPLATE_NAME = "bootcoding_candidate_assessment"
-TEMPLATE_BODY = (
-    "Hello {{1}}, thanks for confirming your interest in the Picker & Packer role. "
-    "Complete your five-question skill assessment here: {{2}}"
-)
+
+
+def job_role_name() -> str:
+    return os.getenv("JOB_ROLE_NAME", "Warehouse").strip() or "Warehouse"
 
 
 def main() -> None:
     load_dotenv(ENV_PATH)
+    template_body = (
+        f"Hello {{{{1}}}}, thanks for confirming your interest in the {job_role_name()} role. "
+        "Complete your five-question skill assessment here: {{2}}"
+    )
     account_sid = os.getenv("TWILIO_ACCOUNT_SID")
     auth_token = os.getenv("TWILIO_AUTH_TOKEN")
 
@@ -40,7 +44,7 @@ def main() -> None:
                     "variables": {"1": "Candidate Name", "2": "Assessment URL"},
                     "types": {
                         "twilio/text": {
-                            "body": TEMPLATE_BODY,
+                            "body": template_body,
                         }
                     },
                 }

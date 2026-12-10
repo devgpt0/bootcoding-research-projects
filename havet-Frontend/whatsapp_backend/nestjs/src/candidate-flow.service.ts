@@ -6,6 +6,7 @@ import {
   GoneException,
   Injectable,
   InternalServerErrorException,
+  Logger,
   NotFoundException,
   OnModuleDestroy,
   OnModuleInit,
@@ -89,6 +90,7 @@ export const QUESTIONS: AssessmentQuestion[] = [
 
 @Injectable()
 export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
+  private readonly log = new Logger(CandidateFlowService.name);
   private db!: Database.Database;
 
   constructor(private readonly wa: WhatsAppService) {}
@@ -162,21 +164,12 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     return randomBytes(32).toString('base64url');
   }
 
-  private newAssessmentCode() {
-    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let code: string;
-    do {
-      code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
-    } while (this.db.prepare('SELECT 1 FROM candidate_flow_sessions WHERE assessment_code = ?').get(code));
-    return code;
-  }
-
   private findByAssessmentCode(code: string) {
     if (!/^[A-Z0-9]{8}$/.test(code)) throw new NotFoundException('Assessment not found');
     const row = this.db.prepare(
       'SELECT phone FROM candidate_flow_sessions WHERE assessment_code = ?',
     ).get(code) as { phone: string } | undefined;
-    const session = row ? this.find(row.phone) : undefined;
+    const session = row ? this.findStoredPhone(row.phone) : undefined;
     if (!session) throw new NotFoundException('Assessment not found');
     return session;
   }
@@ -185,21 +178,12 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     return process.env.COMPANY_NAME?.trim() || 'Havet';
   }
 
-  private assessmentBaseUrl() {
-    const base = process.env.ASSESSMENT_BASE_URL?.trim();
-    if (!base) throw new InternalServerErrorException('ASSESSMENT_BASE_URL is not configured');
-
-    try {
-      const url = new URL(base);
-      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error();
-    } catch {
-      throw new InternalServerErrorException('ASSESSMENT_BASE_URL must be a valid HTTP or HTTPS URL');
-    }
-
-    return base.replace(/\/+$/, '');
+  private displayRole(role: string) {
+    if (/^picker\s*(?:&|and)\s*packer$/i.test(role.trim())) return 'Warehouse Associate';
+    return role.trim();
   }
 
-  private find(phone: string): CandidateSession | undefined {
+  private findStoredPhone(phone: string): CandidateSession | undefined {
     const row = this.db.prepare('SELECT * FROM candidate_flow_sessions WHERE phone = ?').get(phone) as
       | {
           phone: string;
@@ -247,6 +231,18 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       score: row.score ?? null,
       assessmentCode: row.assessment_code ?? undefined,
     };
+  }
+
+  private findLatestByPhone(rawPhone: string): CandidateSession | undefined {
+    const phone = this.wa.normalizePhone(rawPhone);
+    const row = this.db.prepare(`
+      SELECT phone
+      FROM candidate_flow_sessions
+      WHERE phone = ? OR phone = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(phone, `+${phone}`) as { phone: string } | undefined;
+    return row ? this.findStoredPhone(row.phone) : undefined;
   }
 
   private save(s: CandidateSession) {
@@ -305,22 +301,27 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async start(name: string | undefined, rawPhone: string, role = 'Picker & Packer', company?: string) {
+  async start(name: string | undefined, rawPhone: string, company?: string, roleValue?: unknown) {
     const phone = this.wa.normalizePhone(rawPhone);
     if (phone.length < 11 || phone.length > 15) throw new BadRequestException('invalid phone number');
+    if (typeof roleValue !== 'string' || !roleValue.trim()) {
+      throw new BadRequestException('role is required');
+    }
+    const candidateRole = this.displayRole(roleValue);
+    if (candidateRole.length > 120) throw new BadRequestException('role must be at most 120 characters');
     const candidateName = name?.trim() || 'Candidate';
     const candidateCompany = company?.trim() || this.companyName();
 
-    const existing = this.find(phone);
+    const existing = this.findLatestByPhone(phone);
     if (existing && Date.now() - existing.lastOtpAt < RESEND_GAP_MS) {
       throw new BadRequestException('Please wait 30 seconds before requesting another OTP');
     }
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const session: CandidateSession = {
-      phone,
+      phone: existing?.phone ?? phone,
       name: candidateName,
-      role,
+      role: candidateRole,
       company: candidateCompany,
       stage: 'OTP_SENT',
       otpHash: this.hashOtp(code),
@@ -348,7 +349,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
   async verify(rawPhone: string, otp: string) {
     const phone = this.wa.normalizePhone(rawPhone);
-    const session = this.find(phone);
+    const session = this.findLatestByPhone(phone);
     if (!session || session.stage !== 'OTP_SENT') throw new NotFoundException('No pending OTP for this number');
     if (Date.now() >= (session.otpExpires || 0)) throw new BadRequestException('This code has expired');
     if (session.otpAttempts >= MAX_ATTEMPTS) throw new BadRequestException('Too many attempts. Request a new OTP');
@@ -369,22 +370,25 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     }
 
     const sessionToken = this.newSessionToken();
+    let inviteMessageId = 'unknown';
     try {
       if (inviteButtonTemplate) {
-        await this.wa.sendInviteButtonTemplate(
+        const result = await this.wa.sendInviteButtonTemplate(
           phone,
           session.name,
           session.company || this.companyName(),
           inviteButtonTemplate,
           process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
         );
+        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
       } else if (inviteTemplate) {
-        await this.wa.sendInviteTemplate(
+        const result = await this.wa.sendInviteTemplate(
           phone,
           session.name,
           inviteTemplate,
           process.env.WHATSAPP_INVITE_TEMPLATE_LANG?.trim() || 'en_US',
         );
+        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
       } else {
         throw new BadGatewayException('WhatsApp invitation template is not configured');
       }
@@ -395,6 +399,11 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
+    console.log('[WhatsApp invite] send result', {
+      phone: this.maskPhone(phone),
+      messageId: inviteMessageId,
+      accepted: true,
+    });
     session.stage = 'INVITED';
     session.otpHash = undefined;
     session.otpExpires = undefined;
@@ -405,71 +414,108 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   }
 
   private frontendUrl(token: string) {
-    const base = (process.env.FRONTEND_URL || 'http://127.0.0.1:3001').replace(/\/+$/, '');
+    const base = (
+      process.env.FRONTEND_URL?.trim() ||
+      process.env.ASSESSMENT_BASE_URL?.trim() ||
+      'http://127.0.0.1:3001'
+    ).replace(/\/+$/, '');
     return `${base}/?token=${encodeURIComponent(token)}`;
   }
 
+  private maskPhone(phone: string) {
+    const digits = phone.replace(/\D/g, '');
+    return digits.length > 4 ? `***${digits.slice(-4)}` : '***';
+  }
+
   async handleIncoming(from: string, msg: { type: string; text?: string; buttonId?: string }) {
-    const session = this.find(this.wa.normalizePhone(from));
-    if (!session) return;
+    const phone = this.wa.normalizePhone(from);
+    console.log('[WhatsApp webhook] phone normalized', { phone: this.maskPhone(phone) });
+    const session = this.findLatestByPhone(phone);
+    if (!session) {
+      console.log('[WhatsApp webhook] candidate flow not found', {
+        phone: this.maskPhone(phone),
+      });
+      return;
+    }
+    const flowId = `${this.maskPhone(session.phone)}:${session.createdAt}`;
+    console.log('[WhatsApp webhook] candidate flow found', {
+      flowId,
+      stage: session.stage,
+    });
+    const canSendAssessmentLink =
+      session.stage === 'INVITED' || session.stage === 'LINK_SENT' || session.stage === 'QUESTIONS';
+    if (!canSendAssessmentLink) {
+      console.log('[WhatsApp webhook] candidate flow is not awaiting invite reply', {
+        flowId,
+        stage: session.stage,
+      });
+      return;
+    }
+    console.log('[WhatsApp webhook] handling reply', {
+      flowId,
+      type: msg.type,
+      buttonId: msg.buttonId || 'none',
+    });
 
-    if (session.stage === 'INVITED') {
-      if (msg.type === 'text' && msg.text?.trim()) {
-        return this.wa.sendButtons(
-          from,
-          `Hello ${session.name}, ${this.companyName()} has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
-          [
-            { id: 'interested', title: "Yes, I'm Interested" },
-            { id: 'not_now', title: 'No, Not now' },
-          ],
-        );
-      }
-
-      if (msg.type !== 'button') return;
-      if (msg.buttonId === 'not_now') {
-        session.stage = 'DECLINED';
-        session.interested = false;
-        this.save(session);
-        return this.wa.sendText(from, 'No problem. Thanks for letting us know. We wish you the best with your job search.');
-      }
-      if (msg.buttonId !== 'interested') return;
-
-      const baseUrl = this.assessmentBaseUrl();
-      const code = this.newAssessmentCode();
-      const companyName = this.companyName();
-      session.stage = 'QUESTIONS';
-      session.interested = true;
-      session.currentQ = 0;
-      session.answers = [];
-      session.assessmentCode = code;
-      this.save(session);
-
-      const message = [
-        'Great, thanks for confirming!',
-        '',
-        `${companyName} would like you to do a quick skill check for the ${session.role} role.`,
-        '',
-        'It takes about 5-10 minutes; just answer a few questions in your own words.',
-        '',
-        `Tap here to begin: ${baseUrl}/${code}`,
-        '',
-        'Thanks!',
-      ].join('\n');
-
-      try {
-        return await this.wa.sendText(from, message);
-      } catch (error) {
-        session.stage = 'INVITED';
-        session.interested = null;
-        session.assessmentCode = undefined;
-        session.answers = [];
-        session.currentQ = 0;
-        this.save(session);
-        throw error;
-      }
+    if (msg.type === 'text' && msg.text?.trim()) {
+      return this.wa.sendButtons(
+        from,
+        `Hello ${session.name}, ${this.companyName()} has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
+        [
+          { id: 'interested', title: "Yes, I'm Interested" },
+          { id: 'not_now', title: 'No, Not now' },
+        ],
+      );
     }
 
-    return;
+    if (msg.type !== 'button') return;
+    if (msg.buttonId === 'not_now') {
+      session.stage = 'DECLINED';
+      session.interested = false;
+      this.save(session);
+      return this.wa.sendText(from, 'No problem. Thanks for letting us know. We wish you the best with your job search.');
+    }
+    if (msg.buttonId !== 'interested') return;
+
+    const previousLinkTokenHash = session.linkTokenHash;
+    const previousStage = session.stage;
+    const previousInterested = session.interested;
+    const sessionToken = this.newSessionToken();
+    // If the candidate has already started the assessment, preserve that stage and
+    // their saved answers. The newly issued token still resolves to the same session.
+    if (session.stage === 'INVITED') session.stage = 'LINK_SENT';
+    session.interested = true;
+    session.linkTokenHash = this.hashSessionToken(sessionToken);
+    this.save(session);
+
+    const message = [
+      'Great, thanks for confirming!',
+      '',
+      `Havet would like you to do a quick skill check for the ${this.displayRole(session.role)} role.`,
+      '',
+      'It takes about 5-10 minutes; just answer a few questions in your own words.',
+      '',
+      `Tap here to begin: ${this.frontendUrl(sessionToken)}`,
+      '',
+      'Thanks!',
+    ].join('\n');
+
+    try {
+      console.log('[WhatsApp webhook] sending assessment link text', { flowId });
+      const result = await this.wa.sendText(from, message);
+      console.log('[WhatsApp webhook] assessment link send result', {
+        flowId,
+        messageId: result?.messages?.[0]?.id || 'unknown',
+        accepted: true,
+      });
+      return result;
+    } catch (error) {
+      session.stage = previousStage;
+      session.interested = previousInterested;
+      session.linkTokenHash = previousLinkTokenHash;
+      this.save(session);
+      throw error;
+    }
   }
 
   getAssessment(code: string) {
@@ -478,7 +524,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
     return {
       name: session.name,
-      role: session.role,
+      role: this.displayRole(session.role),
       company: session.company || this.companyName(),
       questions: QUESTIONS.map(({ id, prompt, options }) => ({ id, prompt, options })),
       answers: session.answers,
@@ -560,7 +606,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       SELECT phone FROM candidate_flow_sessions
       WHERE session_token_hash = ? OR link_token_hash = ?
     `).get(tokenHash, tokenHash) as { phone: string } | undefined;
-    const session = row ? this.find(row.phone) : undefined;
+    const session = row ? this.findStoredPhone(row.phone) : undefined;
     if (!session) throw new UnauthorizedException('Invalid candidate session token');
     return session;
   }
@@ -596,7 +642,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       candidate_name: session.name,
       score: session.score,
       role: {
-        title: session.role,
+        title: this.displayRole(session.role),
         location: 'Coimbatore, Tamil Nadu',
         salary: 'INR 20,000 - 25,000 / month',
         shift: 'Day shift',
@@ -689,7 +735,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   }
 
   status(rawPhone: string) {
-    const session = this.find(this.wa.normalizePhone(rawPhone));
+    const session = this.findLatestByPhone(rawPhone);
     if (!session) throw new NotFoundException('Candidate not found');
     const {
       otpHash,
@@ -701,6 +747,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     } = session;
     return {
       ...safe,
+      role: this.displayRole(session.role),
       totalQuestions: QUESTIONS.length,
       candidate_name: session.name,
       consent_given: session.consentGiven,
@@ -710,9 +757,9 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   list() {
     const rows = this.db.prepare('SELECT phone FROM candidate_flow_sessions ORDER BY created_at').all() as Array<{ phone: string }>;
     return rows.map(({ phone }) => {
-      const session = this.find(phone)!;
+      const session = this.findStoredPhone(phone)!;
       const { otpHash, otpExpires, sessionTokenHash, linkTokenHash, assessmentCode, ...safe } = session;
-      return safe;
+      return { ...safe, role: this.displayRole(session.role) };
     });
   }
 }

@@ -27,6 +27,7 @@ meta_assessment_template_name = os.getenv("META_ASSESSMENT_TEMPLATE_NAME", "cand
 meta_assessment_template_language = os.getenv("META_ASSESSMENT_TEMPLATE_LANGUAGE", "en_US")
 otp_hash_secret = os.getenv("OTP_HASH_SECRET") or meta_access_token or "local-development-otp-secret"
 frontend_url = os.getenv("FRONTEND_URL", "http://127.0.0.1:3000").rstrip("/")
+job_role_name = os.getenv("JOB_ROLE_NAME", "Warehouse").strip() or "Warehouse"
 app = FastAPI(title="Bootcoding WhatsApp Candidate Integration")
 app.add_middleware(
     CORSMiddleware,
@@ -363,7 +364,7 @@ def candidate_session(flow: models.CandidateFlow = Depends(require_flow), db: Se
         "consent_given": flow.consent_given,
         "candidate_name": candidate.name if candidate else "Candidate",
         "score": flow.score,
-        "role": {"title": "Picker & Packer", "location": "Coimbatore, Tamil Nadu", "salary": "₹20,000 – ₹25,000 / month", "shift": "Day shift"},
+        "role": {"title": job_role_name, "location": "Coimbatore, Tamil Nadu", "salary": "₹20,000 – ₹25,000 / month", "shift": "Day shift"},
     }
 
 

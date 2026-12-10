@@ -1,7 +1,7 @@
 import { Controller, ForbiddenException, Get, HttpCode, Logger, Post, Query, Req } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { CandidateFlowService } from './candidate-flow.service';
-import { WhatsAppError } from './whatsapp.service';
+import { redactWhatsAppSecrets, WhatsAppError } from './whatsapp.service';
 
 @Controller('webhooks/whatsapp')
 export class WhatsAppWebhookController {
@@ -30,11 +30,21 @@ export class WhatsAppWebhookController {
         for (const status of change.value?.statuses || []) {
           const messageId = status.id || 'unknown';
           const recipient = this.maskPhone(status.recipient_id);
+          const errors = Array.isArray(status.errors) ? status.errors : [];
+          const errorMessage = errors
+            .map((error: { message?: string; title?: string; error_data?: { details?: string } }) =>
+              error.message || error.title || error.error_data?.details,
+            )
+            .filter(Boolean)
+            .map((message: string) => redactWhatsAppSecrets(message))
+            .join('; ');
           console.log('[WhatsApp webhook] incoming status', {
             type: 'status',
             phone: recipient,
             payload: status.status || 'unknown',
             messageId,
+            errorCodes: errors.map((error: { code?: string | number }) => error.code).filter(Boolean).join(',') || 'none',
+            errorMessage: errorMessage || 'none',
           });
           if (!['sent', 'delivered', 'failed'].includes(status.status)) continue;
           if (status.status === 'failed') {
@@ -86,9 +96,14 @@ export class WhatsAppWebhookController {
             await this.flow.handleIncoming(m.from, { ...msg, messageId: m.id });
           } catch (error) {
             const errorCode = error instanceof WhatsAppError ? error.code : undefined;
-            this.log.error(
-              `Incoming WhatsApp message handling failed for ${this.maskPhone(m.from)} errorCode=${errorCode ?? 'unknown'}`,
-            );
+            const errorMessage = error instanceof Error
+              ? redactWhatsAppSecrets(error.message)
+              : 'Unknown error';
+            console.error('[WhatsApp webhook] message handling failed', {
+              phone: this.maskPhone(m.from),
+              errorCode: errorCode ?? 'unknown',
+              errorMessage,
+            });
           }
         }
       }
@@ -116,10 +131,22 @@ export class WhatsAppWebhookController {
 
   private checkSignature(req: any) {
     const secret = process.env.WHATSAPP_APP_SECRET;
-    if (!secret) return;
+    if (!secret) {
+      console.warn('[WhatsApp webhook] WHATSAPP_APP_SECRET is unset; skipping signature validation');
+      return;
+    }
+    if (!Buffer.isBuffer(req.rawBody)) {
+      console.error('[WhatsApp webhook] raw request body is unavailable; cannot validate signature');
+      throw new ForbiddenException('webhook raw body unavailable');
+    }
     const sig = (req.headers['x-hub-signature-256'] as string) || '';
-    const expected = 'sha256=' + createHmac('sha256', secret).update(req.rawBody || '').digest('hex');
+    const expected = 'sha256=' + createHmac('sha256', secret).update(req.rawBody).digest('hex');
     const a = Buffer.from(sig), b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new ForbiddenException('bad signature');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      console.error(
+        '[WhatsApp webhook] signature mismatch; check that WHATSAPP_APP_SECRET matches the Meta App Secret',
+      );
+      throw new ForbiddenException('bad signature');
+    }
   }
 }

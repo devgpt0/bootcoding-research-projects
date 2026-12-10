@@ -53,4 +53,4 @@ For assessment links opened on a phone connected to the same Wi-Fi, set `ASSESSM
 - `POST /candidate-flow/language`, `/interest`, `/consent`; `GET /candidate-flow/session`, `/questions`; `POST /candidate-flow/submit`.
 - `POST /send-whatsapp`: send a text message via Cloud API.
 
-The five Picker & Packer questions are demo content. Replace with approved assessment questions before production use.
+The five Warehouse questions are demo content. Replace with approved assessment questions before production use.

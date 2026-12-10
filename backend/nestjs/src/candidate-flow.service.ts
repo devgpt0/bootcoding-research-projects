@@ -259,6 +259,18 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  private findLatestByPhone(rawPhone: string): CandidateSession | undefined {
+    const phone = this.wa.normalizePhone(rawPhone);
+    const row = this.db.prepare(`
+      SELECT phone
+      FROM candidate_flow_sessions
+      WHERE phone = ? OR phone = ?
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(phone, `+${phone}`) as { phone: string } | undefined;
+    return row ? this.find(row.phone) : undefined;
+  }
+
   private save(s: CandidateSession) {
     this.db.prepare(`
       INSERT INTO candidate_flow_sessions
@@ -315,22 +327,22 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  async start(name: string | undefined, rawPhone: string, role = this.jobRoleName(), company?: string) {
+  async start(name: string | undefined, rawPhone: string, company?: string) {
     const phone = this.wa.normalizePhone(rawPhone);
     if (phone.length < 11 || phone.length > 15) throw new BadRequestException('invalid phone number');
     const candidateName = name?.trim() || 'Candidate';
     const candidateCompany = company?.trim() || this.companyName();
 
-    const existing = this.find(phone);
+    const existing = this.findLatestByPhone(phone);
     if (existing && Date.now() - existing.lastOtpAt < RESEND_GAP_MS) {
       throw new BadRequestException('Please wait 30 seconds before requesting another OTP');
     }
 
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const session: CandidateSession = {
-      phone,
+      phone: existing?.phone ?? phone,
       name: candidateName,
-      role,
+      role: this.jobRoleName(),
       company: candidateCompany,
       stage: 'OTP_SENT',
       otpHash: this.hashOtp(code),
@@ -358,7 +370,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
   async verify(rawPhone: string, otp: string) {
     const phone = this.wa.normalizePhone(rawPhone);
-    const session = this.find(phone);
+    const session = this.findLatestByPhone(phone);
     if (!session || session.stage !== 'OTP_SENT') throw new NotFoundException('No pending OTP for this number');
     if (Date.now() >= (session.otpExpires || 0)) throw new BadRequestException('This code has expired');
     if (session.otpAttempts >= MAX_ATTEMPTS) throw new BadRequestException('Too many attempts. Request a new OTP');
@@ -442,13 +454,34 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     phone: string,
     msg: { type: string; text?: string; buttonId?: string },
   ) {
-    const session = this.find(phone);
-    if (!session || session.stage !== 'INVITED') return;
+    console.log('[WhatsApp webhook] sender phone normalized', {
+      phone: this.maskPhone(phone),
+    });
+    const session = this.findLatestByPhone(phone);
+    if (!session) {
+      console.log('[WhatsApp webhook] candidate flow not found', {
+        phone: this.maskPhone(phone),
+      });
+      return;
+    }
+
+    const flowId = `${this.maskPhone(session.phone)}:${session.createdAt}`;
+    console.log('[WhatsApp webhook] candidate flow found', {
+      flowId,
+      stage: session.stage,
+    });
+    if (session.stage !== 'INVITED') {
+      console.log('[WhatsApp webhook] candidate flow is not awaiting an invite reply', {
+        flowId,
+        stage: session.stage,
+      });
+      return;
+    }
 
     if (msg.type === 'text' && msg.text?.trim()) {
       return this.wa.sendButtons(
         phone,
-        `Hello ${session.name}, Record has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
+        `Hello ${session.name}, ${this.companyName()} has invited you to complete a skill verification as part of your job application. Please complete the verification to continue the evaluation process.`,
         [
           { id: 'interested', title: "Yes, I'm Interested" },
           { id: 'not_now', title: 'No, Not now' },
@@ -497,7 +530,13 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
     this.save(session);
 
     try {
-      await this.sendWebhookText(phone, message);
+      console.log('[WhatsApp webhook] sending assessment link text', { flowId });
+      const result = await this.sendWebhookText(phone, message);
+      console.log('[WhatsApp webhook] assessment link send result', {
+        flowId,
+        messageId: result?.messages?.[0]?.id || 'unknown',
+        accepted: true,
+      });
     } catch (error) {
       session.stage = previousStage;
       session.interested = previousInterested;
@@ -534,7 +573,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
     return {
       name: session.name,
-      role: session.role,
+      role: this.jobRoleName(),
       company: session.company || this.companyName(),
       questions: QUESTIONS.map(({ id, prompt, options }) => ({ id, prompt, options })),
       answers: session.answers,
@@ -745,7 +784,7 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   }
 
   status(rawPhone: string) {
-    const session = this.find(this.wa.normalizePhone(rawPhone));
+    const session = this.findLatestByPhone(rawPhone);
     if (!session) throw new NotFoundException('Candidate not found');
     const {
       otpHash,

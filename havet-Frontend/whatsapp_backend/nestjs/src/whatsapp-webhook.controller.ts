@@ -1,7 +1,7 @@
 import { Controller, ForbiddenException, Get, HttpCode, Logger, Post, Query, Req } from '@nestjs/common';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { CandidateFlowService } from './candidate-flow.service';
-import { WhatsAppError } from './whatsapp.service';
+import { redactWhatsAppSecrets, WhatsAppError } from './whatsapp.service';
 
 @Controller('webhooks/whatsapp')
 export class WhatsAppWebhookController {
@@ -35,9 +35,20 @@ export class WhatsAppWebhookController {
             const errorCodes = Array.isArray(status.errors)
               ? status.errors.map((error: { code?: string | number }) => error.code).filter(Boolean).join(',')
               : '';
-            this.log.error(
-              `WhatsApp message failed: messageId=${messageId} to=${recipient} errorCode=${errorCodes || 'unknown'}`,
-            );
+            const errorMessages = Array.isArray(status.errors)
+              ? status.errors
+                  .map((error: { message?: string; title?: string; error_data?: { details?: string } }) =>
+                    error.message || error.title || error.error_data?.details,
+                  )
+                  .filter(Boolean)
+                  .join('; ')
+              : '';
+            console.error('[WhatsApp webhook] message failed', {
+              messageId,
+              to: recipient,
+              errorCode: errorCodes || 'unknown',
+              message: redactWhatsAppSecrets(errorMessages || 'No error detail supplied'),
+            });
           } else {
             this.log.log(`WhatsApp message ${status.status}: messageId=${messageId} to=${recipient}`);
           }
@@ -60,15 +71,28 @@ export class WhatsAppWebhookController {
                     this.quickReplyId(m.button?.text),
                 }
               : m.type === 'text'
-              ? { type: 'text', text: m.text?.body }
+              ? {
+                  type: this.quickReplyId(m.text?.body) ? 'button' : 'text',
+                  buttonId: this.quickReplyId(m.text?.body),
+                  text: m.text?.body,
+                }
               : { type: m.type };
+          console.log('[WhatsApp webhook] received', {
+            type: m.type || 'unknown',
+            buttonPayload: msg.buttonId || 'none',
+            from: this.maskPhone(m.from),
+          });
           try {
             await this.flow.handleIncoming(m.from, msg);
           } catch (error) {
             const errorCode = error instanceof WhatsAppError ? error.code : undefined;
-            this.log.error(
-              `Incoming WhatsApp message handling failed for ${this.maskPhone(m.from)} errorCode=${errorCode ?? 'unknown'}`,
-            );
+            const errorMessage =
+              error instanceof Error ? redactWhatsAppSecrets(error.message) : 'Unknown error';
+            console.error('[WhatsApp webhook] message handling failed', {
+              from: this.maskPhone(m.from),
+              errorCode: errorCode ?? 'unknown',
+              message: errorMessage,
+            });
           }
         }
       }
@@ -96,10 +120,20 @@ export class WhatsAppWebhookController {
 
   private checkSignature(req: any) {
     const secret = process.env.WHATSAPP_APP_SECRET;
-    if (!secret) return;
+    if (!secret) {
+      this.log.warn('WHATSAPP_APP_SECRET is unset; webhook signature validation is skipped');
+      return;
+    }
+    if (!Buffer.isBuffer(req.rawBody)) {
+      this.log.error('Raw request body is unavailable; cannot validate the WhatsApp webhook signature');
+      throw new ForbiddenException('webhook raw body unavailable');
+    }
     const sig = (req.headers['x-hub-signature-256'] as string) || '';
-    const expected = 'sha256=' + createHmac('sha256', secret).update(req.rawBody || '').digest('hex');
+    const expected = 'sha256=' + createHmac('sha256', secret).update(req.rawBody).digest('hex');
     const a = Buffer.from(sig), b = Buffer.from(expected);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) throw new ForbiddenException('bad signature');
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      this.log.error('WhatsApp signature mismatch; check that WHATSAPP_APP_SECRET matches the Meta App Secret');
+      throw new ForbiddenException('bad signature');
+    }
   }
 }

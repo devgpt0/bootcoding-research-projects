@@ -6,8 +6,8 @@ export class CandidateFlowController {
   constructor(private readonly flow: CandidateFlowService) {}
 
   @Post('start')
-  start(@Body() b: { name?: string; phone?: string; phone_number?: string; role?: string; company?: string }) {
-    return this.flow.start(b.name, b.phone ?? b.phone_number ?? '', b.role, b.company);
+  start(@Body() b: { name?: string; phone?: string; phone_number?: string; company?: string; role?: unknown }) {
+    return this.flow.start(b.name, b.phone ?? b.phone_number ?? '', b.company, b.role);
   }
 
   @Post('verify')

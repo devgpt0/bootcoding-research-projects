@@ -6,6 +6,14 @@ export class WhatsAppError extends Error {
   }
 }
 
+export function redactWhatsAppSecrets(message: string) {
+  let redacted = message;
+  for (const token of [process.env.WHATSAPP_ACCESS_TOKEN, process.env.META_WHATSAPP_ACCESS_TOKEN]) {
+    if (token) redacted = redacted.split(token).join('[redacted]');
+  }
+  return redacted;
+}
+
 @Injectable()
 export class WhatsAppService {
   private readonly log = new Logger(WhatsAppService.name);
@@ -50,7 +58,7 @@ export class WhatsAppService {
         type: body.type,
         phone: this.maskPhone(body.to),
         errorCode: 'network',
-        message: accessToken ? message.split(accessToken).join('[redacted]') : message,
+        message: redactWhatsAppSecrets(message),
       });
       throw error;
     }
@@ -58,7 +66,7 @@ export class WhatsAppService {
     if (!res.ok) {
       const code = data?.error?.code;
       const message = data?.error?.message || 'WhatsApp send failed';
-      const safeMessage = accessToken ? message.split(accessToken).join('[redacted]') : message;
+      const safeMessage = redactWhatsAppSecrets(String(message));
       console.log('[Meta WhatsApp] send error', {
         type: body.type,
         phone: this.maskPhone(body.to),
@@ -66,7 +74,7 @@ export class WhatsAppService {
         message: safeMessage,
       });
       this.log.error(
-        `WhatsApp send failed: messageId=unknown to=${this.maskPhone(body.to)} errorCode=${code ?? 'unknown'}`,
+        `WhatsApp send failed: messageId=unknown to=${this.maskPhone(body.to)} errorCode=${code ?? 'unknown'} message=${safeMessage}`,
       );
       throw new WhatsAppError(code, safeMessage);
     }
@@ -188,7 +196,7 @@ export class WhatsAppService {
       return this.sendOtpTemplate(to, code, templateName);
     }
 
-    const text = `Your Record verification code is *${code}*. It is valid for 5 minutes. Do not share it with anyone.`;
+    const text = `Your Havet verification code is *${code}*. It is valid for 5 minutes. Do not share it with anyone.`;
     return this.sendText(to, text);
   }
 }
