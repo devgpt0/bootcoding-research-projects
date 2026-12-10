@@ -265,7 +265,8 @@ export default function Chat({
     setLang(english);
     setDict(en);
     document.documentElement.lang = english.code;
-    document.documentElement.dir = "ltr";    spokenPrompt.current = "";
+    document.documentElement.dir = "ltr";
+    spokenPrompt.current = "";
     spokenCompletion.current = false;
     spokenLanguagePrompt.current = "";
     spokenLanguageConfirmation.current = "";
@@ -387,17 +388,27 @@ export default function Chat({
   // This keeps the dynamic interview questions in the candidate's language.
   const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
 
+  // Prefer the selected language's translation over English API text.
   const questionText = (q: Question) => {
-    if (q.text) {
-      return q.text.replaceAll("{location}", INTERVIEW.location);
+    const promptById: Record<string, keyof Dict> = {
+      fullName: "qName",
+      experience: "qWorkExperience",
+      location: "qLocation",
+      roleQuestion1: "qRole1",
+      roleQuestion2: "qRole2",
+    };
+
+    const prompt = q.prompt ?? promptById[q.id];
+
+    if (prompt) {
+      return t(prompt, {
+        location: INTERVIEW.location,
+        question1: t("roleQuestion1"),
+        question2: t("roleQuestion2"),
+      });
     }
-    return q.prompt
-      ? t(q.prompt, {
-          location: INTERVIEW.location,
-          question1: t("roleQuestion1"),
-          question2: t("roleQuestion2"),
-        })
-      : "";
+
+    return q.text?.replaceAll("{location}", INTERVIEW.location) ?? "";
   };
 
   // Read the language-selection question using TTS.
@@ -459,7 +470,7 @@ export default function Chat({
     speak.available,
   ]);
 
-  // Read the job-details introduction after the candidate passes the sound check. 
+  // Read the job-details introduction after the candidate passes the sound check.
   useEffect(() => {
     if (!started || jobDetailsConfirmed || !speak.available || spokenJobDetails.current === lang.code) return;
 
@@ -761,7 +772,7 @@ export default function Chat({
                       key={`answer-${activeQuestion.id}`}
                       q={activeQuestion}
                       t={t}
-                      language={lang.code}
+                      language={lang.tag}
                       onAnswer={(a) => answer(activeQuestion, a)}
                     />
                   )}
@@ -795,7 +806,7 @@ export default function Chat({
                 key={`answer-${activeQuestion.id}`}
                 q={activeQuestion}
                 t={t}
-                language={lang.code}
+                language={lang.tag}
                 onAnswer={(a) => answer(activeQuestion, a)}
               />
             ) : (
