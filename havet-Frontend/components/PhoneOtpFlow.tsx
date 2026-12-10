@@ -9,6 +9,7 @@ const COUNTRIES = [
   { code: "+971", flag: "🇦🇪" }, { code: "+65", flag: "🇸🇬" }, { code: "+61", flag: "🇦🇺" }, { code: "+49", flag: "🇩🇪" },
 ];
 const RESEND_SECONDS = 30;
+const EXPERIENCE_ROLE = "Warehouse Associate";
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
 
 type View = "phone" | "otp" | "interview";
@@ -81,6 +82,7 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
     sessionToken !== undefined ? "loading" : "ready",
   );
   const [submittedPhone, setSubmittedPhone] = useState("");
+  const [submittedRole, setSubmittedRole] = useState("");
   const [sentTo, setSentTo] = useState("");
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
   const [otpMsg, setOtpMsg] = useState("");
@@ -158,16 +160,17 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
 
   const focusDigit = (i: number) => refs.current[i]?.focus();
 
-  async function requestOtp(phone: string, displayPhone: string) {
+  async function requestOtp(phone: string, displayPhone: string, role: string) {
     setSending(true);
     setPhoneErr("");
     setOtpMsg("");
     try {
-      const result = await postJson("/candidate-flow/start", { phone });
+      const result = await postJson("/candidate-flow/start", { phone, role });
       if (typeof result.message !== "string") {
         throw new Error("The backend did not confirm that an OTP was sent.");
       }
       setSubmittedPhone(phone);
+      setSubmittedRole(role);
       setSentTo(displayPhone);
       setDigits(Array(6).fill(""));
       setSeconds(RESEND_SECONDS);
@@ -197,7 +200,7 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
     }
     const phone = `${cc}${raw}`;
     const displayPhone = `${cc} ${raw.slice(0, 2)}•••••${raw.slice(-3)}`;
-    await requestOtp(phone, displayPhone);
+    await requestOtp(phone, displayPhone, EXPERIENCE_ROLE);
   }
 
   function onDigit(i: number, v: string) {
@@ -227,7 +230,7 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
 
   async function resend() {
     if (seconds > 0 || sending || !submittedPhone) return;
-    await requestOtp(submittedPhone, sentTo);
+    await requestOtp(submittedPhone, sentTo, submittedRole);
   }
 
   async function verify() {
