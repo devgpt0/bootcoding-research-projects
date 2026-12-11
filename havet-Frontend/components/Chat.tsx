@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COMPANY, HELP_PHONE, INTERVIEW, VERIFIED } from "@/lib/config";
 import { en, findLanguage, LANGUAGES, translator, type Dict, type T } from "@/lib/i18n";
+import hi from "@/locales/hi.json";
 import { QUESTIONS, STEPS, type Answer, type Question } from "@/lib/questions";
 import { loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
 import Composer from "./Composer";
@@ -45,8 +46,8 @@ export default function Chat({
   autoStart?: boolean;
 }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [lang, setLang] = useState(LANGUAGES[0]);
-  const [dict, setDict] = useState<Partial<Dict>>(en);
+  const [lang, setLang] = useState(findLanguage("hi")!);
+  const [dict, setDict] = useState<Partial<Dict>>(hi);
   const [sheet, setSheet] = useState<"lang" | "help" | null>(null);
   const [typing, setTyping] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
@@ -121,7 +122,7 @@ export default function Chat({
       return () => clearTimeout(typingTimer.current);
     }
 
-    const defaultLanguage = LANGUAGES[0];
+    const defaultLanguage = findLanguage("hi")!;
 
     changeLang(defaultLanguage.code, true).finally(() => {
       if (startFresh) {
@@ -255,29 +256,33 @@ export default function Chat({
     });
   }
 
-  function restart() {
-    const english = LANGUAGES[0];
+  
+function restart() {
+  const hindi = findLanguage("hi")!;
 
-    speak.stop();
-    wantedLang.current = english.code;
-    saveLang(english.code);
-    setLang(english);
-    setDict(en);
-    document.documentElement.lang = english.code;
-    document.documentElement.dir = "ltr";    spokenPrompt.current = "";
-    spokenCompletion.current = false;
-    spokenLanguagePrompt.current = "";
-    spokenLanguageConfirmation.current = "";
-    setEditingId(null);
-    setJustDone(false);
-    setSendError(false);
-    setWelcomeDone(false);
-    setLanguageChosen(false);
-    setJobDetailsConfirmed(false);
-    spokenJobDetails.current = "";
+  speak.stop();
+  wantedLang.current = hindi.code;
+  saveLang(hindi.code);
+  setLang(hindi);
+  setDict(hi);
+  document.documentElement.lang = hindi.tag;
+  document.documentElement.dir = hindi.rtl ? "rtl" : "ltr";
 
-    update(newSession);
-  }
+  spokenPrompt.current = "";
+  spokenCompletion.current = false;
+  spokenLanguagePrompt.current = "";
+  spokenLanguageConfirmation.current = "";
+  setEditingId(null);
+  setJustDone(false);
+  setSendError(false);
+  setWelcomeDone(false);
+  setLanguageChosen(false);
+  setJobDetailsConfirmed(false);
+  spokenJobDetails.current = "";
+
+  update(newSession);
+}
+
 
   async function submit() {
     if (!session || sending) return;
@@ -386,17 +391,27 @@ export default function Chat({
   // This keeps the dynamic interview questions in the candidate's language.
   const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
 
+  // Prefer the selected language's translation over English API text.
   const questionText = (q: Question) => {
-    if (q.text) {
-      return q.text.replaceAll("{location}", INTERVIEW.location);
+    const promptById: Record<string, keyof Dict> = {
+      fullName: "qName",
+      experience: "qWorkExperience",
+      location: "qLocation",
+      roleQuestion1: "qRole1",
+      roleQuestion2: "qRole2",
+    };
+
+    const prompt = q.prompt ?? promptById[q.id];
+
+    if (prompt) {
+      return t(prompt, {
+        location: INTERVIEW.location,
+        question1: t("roleQuestion1"),
+        question2: t("roleQuestion2"),
+      });
     }
-    return q.prompt
-      ? t(q.prompt, {
-          location: INTERVIEW.location,
-          question1: t("roleQuestion1"),
-          question2: t("roleQuestion2"),
-        })
-      : "";
+
+    return q.text?.replaceAll("{location}", INTERVIEW.location) ?? "";
   };
 
   // Read the language-selection question using TTS.
@@ -458,7 +473,7 @@ export default function Chat({
     speak.available,
   ]);
 
-  // Read the job-details introduction after the candidate passes the sound check. 
+  // Read the job-details introduction after the candidate passes the sound check.
   useEffect(() => {
     if (!started || jobDetailsConfirmed || !speak.available || spokenJobDetails.current === lang.code) return;
 
@@ -760,7 +775,7 @@ export default function Chat({
                       key={`answer-${activeQuestion.id}`}
                       q={activeQuestion}
                       t={t}
-                      language={lang.code}
+                      language={lang.tag}
                       onAnswer={(a) => answer(activeQuestion, a)}
                     />
                   )}
@@ -794,7 +809,7 @@ export default function Chat({
                 key={`answer-${activeQuestion.id}`}
                 q={activeQuestion}
                 t={t}
-                language={lang.code}
+                language={lang.tag}
                 onAnswer={(a) => answer(activeQuestion, a)}
               />
             ) : (

@@ -59,7 +59,7 @@ export class CandidateFlowController {
 
   @Get('role-questions')
   roleQuestions(@Query('role') role?: string) {
-    const filePath = join(__dirname, 'questions.json');
+    const filePath = join(process.cwd(), 'src', 'questions.json');
     const raw = readFileSync(filePath, 'utf8');
     const data = JSON.parse(raw) as {
       roles?: Array<{ role: string; questions: unknown[] }>;
