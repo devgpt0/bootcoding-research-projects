@@ -410,7 +410,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
                 disabled={submitting}
                 onClick={() => void submitAssessment()}
               >
-                {submitting ? "Submitting…” : "Submit verification"}
+                {submitting ? "Submitting…" : "Submit verification"}
                 {!submitting && <span aria-hidden="true">→</span>}
               </button>
             </div>
