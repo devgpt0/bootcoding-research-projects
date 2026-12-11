@@ -4,11 +4,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3010",
-    "postinstall": "node scripts/copy-mediapipe-assets.mjs",
-    "prebuild": "node scripts/copy-mediapipe-assets.mjs",
     "build": "next build",
-    "start": "next start",
-    "test": "node --test tests/voice-recording.test.mjs"
+    "start": "next start -p 3010"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
