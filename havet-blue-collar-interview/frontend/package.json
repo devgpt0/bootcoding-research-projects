@@ -7,7 +7,7 @@
     "postinstall": "node scripts/copy-mediapipe-assets.mjs",
     "prebuild": "node scripts/copy-mediapipe-assets.mjs",
     "build": "next build",
-    "start": "next start -p 3010",
+    "start": "next start",
     "test": "node --test tests/voice-recording.test.mjs"
   },
   "dependencies": {
