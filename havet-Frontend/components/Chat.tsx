@@ -256,30 +256,33 @@ export default function Chat({
     });
   }
 
-  function restart() {
-    const english = LANGUAGES[0];
+  
+function restart() {
+  const hindi = findLanguage("hi")!;
 
-    speak.stop();
-    wantedLang.current = english.code;
-    saveLang(english.code);
-    setLang(english);
-    setDict(en);
-    document.documentElement.lang = english.code;
-    document.documentElement.dir = "ltr";
-    spokenPrompt.current = "";
-    spokenCompletion.current = false;
-    spokenLanguagePrompt.current = "";
-    spokenLanguageConfirmation.current = "";
-    setEditingId(null);
-    setJustDone(false);
-    setSendError(false);
-    setWelcomeDone(false);
-    setLanguageChosen(false);
-    setJobDetailsConfirmed(false);
-    spokenJobDetails.current = "";
+  speak.stop();
+  wantedLang.current = hindi.code;
+  saveLang(hindi.code);
+  setLang(hindi);
+  setDict(hi);
+  document.documentElement.lang = hindi.tag;
+  document.documentElement.dir = hindi.rtl ? "rtl" : "ltr";
 
-    update(newSession);
-  }
+  spokenPrompt.current = "";
+  spokenCompletion.current = false;
+  spokenLanguagePrompt.current = "";
+  spokenLanguageConfirmation.current = "";
+  setEditingId(null);
+  setJustDone(false);
+  setSendError(false);
+  setWelcomeDone(false);
+  setLanguageChosen(false);
+  setJobDetailsConfirmed(false);
+  spokenJobDetails.current = "";
+
+  update(newSession);
+}
+
 
   async function submit() {
     if (!session || sending) return;
