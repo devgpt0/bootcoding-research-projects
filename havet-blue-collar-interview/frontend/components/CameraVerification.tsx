@@ -101,6 +101,26 @@ function getCameraError(error: unknown): CameraErrorKey {
   }
 }
 
+function detectVideoFrame(landmarker: FaceLandmarker, video: HTMLVideoElement, timestamp: number) {
+  // MediaPipe's WASM runtime writes this informational startup line to stderr.
+  // Next's dev overlay treats stderr as a runtime error, so filter only this
+  // known message while inference runs. Actual errors still reach the caller.
+  if (process.env.NODE_ENV === "production") {
+    return landmarker.detectForVideo(video, timestamp);
+  }
+
+  const originalError = console.error;
+  console.error = (...args: unknown[]) => {
+    if (String(args[0]).includes("INFO: Created TensorFlow Lite XNNPACK delegate for CPU.")) return;
+    originalError(...args);
+  };
+  try {
+    return landmarker.detectForVideo(video, timestamp);
+  } finally {
+    console.error = originalError;
+  }
+}
+
 export default function CameraVerification({
   t,
   onVerificationChange,
@@ -257,7 +277,7 @@ export default function CameraVerification({
         if (now - lastCheckAt >= 100 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
           lastCheckAt = now;
           try {
-            const result = landmarker.detectForVideo(video, now);
+            const result = detectVideoFrame(landmarker, video, now);
             let status: ReturnType<typeof getFaceFramingStatus> | "cameraFaceMultiple" = null;
             if (!result.faceLandmarks.length) status = "cameraFaceNoFace";
             else if (result.faceLandmarks.length !== 1) status = "cameraFaceMultiple";

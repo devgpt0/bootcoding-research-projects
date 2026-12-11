@@ -32,8 +32,8 @@ export const DEFAULT_QUESTIONS: Question[] = [
   {
     id: "location", step: 7, type: "choice", prompt: "qLocation",
     options: [
-      { id: "yes", icon: "âœ“", label: "yes" },
-      { id: "no", icon: "Ã—", label: "no" },
+      { id: "yes", icon: "✓", label: "yes" },
+      { id: "no", icon: "×", label: "no" },
     ],
   },
   { id: "roleQuestion1", step: 8, type: "voice", prompt: "qRole1" },

@@ -272,7 +272,7 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
               placeholder="WhatsApp number" aria-label="Mobile number" value={num}
               onChange={(e) => { setNum(e.target.value.replace(/[^\d ]/g, "")); setPhoneErr(""); }}
             />
-            <button className="cta" type="submit" disabled={sending}>
+            <button suppressHydrationWarning className="cta" type="submit" disabled={sending}>
               {sending ? "Sending code…" : "Experience it yourself"}
             </button>
           </form>

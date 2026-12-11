@@ -680,7 +680,7 @@ export default function Chat({
                 <h2>{t(justDone ? "thanks" : "already")}</h2>
 
                 <p>
-                  {INTERVIEW.role} Ã‚Â·{" "}
+                  {INTERVIEW.role} ·{" "}
                   {t("doneOn", {
                     date: new Intl.DateTimeFormat(
                       `${lang.tag}-u-nu-latn`,
@@ -1082,7 +1082,7 @@ function VoiceCheckScreen({
             setRetry(true);
           }}
         >
-          Ãƒâ€” {t("no")}
+          × {t("no")}
         </button>
 
         <button
@@ -1090,7 +1090,7 @@ function VoiceCheckScreen({
           disabled={!played}
           onClick={onConfirm}
         >
-          Ã¢Å“â€œ {t("yes")}
+          ✓ {t("yes")}
         </button>
       </div>
     </section>

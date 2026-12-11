@@ -329,7 +329,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
   return (
     <main className={styles.page}>
       {loading ? (
-        <p className={styles.status}>Loading your verificationâ€¦</p>
+        <p className={styles.status}>Loading your verification…</p>
       ) : error && !assessment ? (
         <section className={styles.statusCard} role="alert">
           <h1>Verification link unavailable</h1>
@@ -337,7 +337,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
         </section>
       ) : complete ? (
         <section className={styles.statusCard}>
-          <div className={styles.check} aria-hidden="true">âœ“</div>
+          <div className={styles.check} aria-hidden="true">✓</div>
           <h1>Verification complete</h1>
           <p>Your answers have been submitted. Thank you.</p>
         </section>
@@ -349,7 +349,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
           <h1>Tap to resume</h1>
           <p className={styles.intro}>Continue from where you left off</p>
           <button className={styles.resumeButton} type="button" onClick={startAssessment}>
-            Resume verification <span aria-hidden="true">â†’</span>
+            Resume verification <span aria-hidden="true">→</span>
           </button>
           <div className={styles.meta}>
             <div>
@@ -375,7 +375,7 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
 
           {question ? (
             <div className={styles.questionPanel}>
-              <p className={styles.agent}>Maaya Â· Voice agent</p>
+              <p className={styles.agent}>Maaya · Voice agent</p>
               <h1>{question.prompt}</h1>
               <button
                 className={styles.listenButton}
@@ -397,12 +397,12 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
                   </button>
                 ))}
               </div>
-              {saving && <p className={styles.status}>Saving your answerâ€¦</p>}
+              {saving && <p className={styles.status}>Saving your answer…</p>}
             </div>
           ) : (
             <div className={styles.questionPanel}>
-              <p className={styles.agent}>Maaya Â· Voice agent</p>
-              <h1>Youâ€™ve answered all the questions.</h1>
+              <p className={styles.agent}>Maaya · Voice agent</p>
+              <h1>You’ve answered all the questions.</h1>
               <p>Submit your responses to finish the verification.</p>
               <button
                 className={styles.resumeButton}
@@ -410,8 +410,8 @@ export default function VoiceAgentAssessment({ code }: { code: string }) {
                 disabled={submitting}
                 onClick={() => void submitAssessment()}
               >
-                {submitting ? "Submittingâ€¦" : "Submit verification"}
-                {!submitting && <span aria-hidden="true">â†’</span>}
+                {submitting ? "Submitting…” : "Submit verification"}
+                {!submitting && <span aria-hidden="true">→</span>}
               </button>
             </div>
           )}
