@@ -59,11 +59,15 @@ export class CandidateFlowController {
 
   @Get('role-questions')
   roleQuestions(@Query('role') role?: string) {
+<<<<<<< HEAD
     const filePath = [
       join(__dirname, 'questions.json'),
       join(process.cwd(), 'src', 'questions.json'),
     ].find(existsSync);
     if (!filePath) throw new InternalServerErrorException('Role questions data file could not be found');
+=======
+    const filePath = join(process.cwd(), 'src', 'questions.json');
+>>>>>>> 53eafbf00fcd6467430d6a9be1e5df010e925af3
     const raw = readFileSync(filePath, 'utf8');
     const data = JSON.parse(raw) as {
       roles?: Array<{ role: string; questions: unknown[] }>;
