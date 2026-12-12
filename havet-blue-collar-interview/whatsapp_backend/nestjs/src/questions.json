@@ -18,8 +18,16 @@
           "type": "choice",
           "text": "The job is based in **{location}**. Are you comfortable working at this location?",
           "options": [
-            { "id": "yes", "icon": "✓", "labelKey": "yes" },
-            { "id": "no", "icon": "×", "labelKey": "no" }
+            {
+              "id": "yes",
+              "icon": "?",
+              "labelKey": "yes"
+            },
+            {
+              "id": "no",
+              "icon": "?",
+              "labelKey": "no"
+            }
           ]
         },
         {

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { COMPANY, HELP_PHONE, INTERVIEW, VERIFIED } from "@/lib/config";
 import { en, findLanguage, LANGUAGES, translator, type Dict, type T } from "@/lib/i18n";
+import hi from "@/locales/hi.json";
 import { QUESTIONS, STEPS, type Answer, type Question } from "@/lib/questions";
 import { loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
 import Composer from "./Composer";
@@ -46,8 +47,8 @@ export default function Chat({
   autoStart?: boolean;
 }) {
   const [session, setSession] = useState<Session | null>(null);
-  const [lang, setLang] = useState(LANGUAGES[0]);
-  const [dict, setDict] = useState<Partial<Dict>>(en);
+  const [lang, setLang] = useState(findLanguage("hi") ?? LANGUAGES[0]);
+  const [dict, setDict] = useState<Partial<Dict>>(hi);
   const [sheet, setSheet] = useState<"lang" | "help" | null>(null);
   const [typing, setTyping] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
@@ -62,7 +63,7 @@ export default function Chat({
   const [questionAudioEndedKey, setQuestionAudioEndedKey] = useState("");
 
   const end = useRef<HTMLDivElement>(null);
-  const wantedLang = useRef("en");
+  const wantedLang = useRef("hi");
   const spokenPrompt = useRef("");
   const spokenLanguagePrompt = useRef("");
   const spokenLanguageConfirmation = useRef("");
@@ -104,7 +105,7 @@ export default function Chat({
       return () => clearTimeout(typingTimer.current);
     }
 
-    const defaultLanguage = LANGUAGES[0];
+    const defaultLanguage = findLanguage("hi") ?? LANGUAGES[0];
 
     changeLang(defaultLanguage.code, true).finally(() => {
       if (startFresh) {
@@ -239,15 +240,17 @@ export default function Chat({
   }
 
   function restart() {
-    const english = LANGUAGES[0];
+    const hindi = findLanguage("hi") ?? LANGUAGES[0];
 
     speak.stop();
-    wantedLang.current = english.code;
-    saveLang(english.code);
-    setLang(english);
-    setDict(en);
-    document.documentElement.lang = english.code;
-    document.documentElement.dir = "ltr";    spokenPrompt.current = "";
+    wantedLang.current = hindi.code;
+    saveLang(hindi.code);
+    setLang(hindi);
+    setDict(hi);
+    document.documentElement.lang = hindi.tag;
+    document.documentElement.dir = hindi.rtl ? "rtl" : "ltr";
+
+    spokenPrompt.current = "";
     spokenCompletion.current = false;
     spokenLanguagePrompt.current = "";
     spokenLanguageConfirmation.current = "";
@@ -378,12 +381,24 @@ export default function Chat({
   const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
 
   const questionText = (q: Question) => {
-    if (!q.prompt) return q.text ?? "";
-    return t(q.prompt, {
-      location: INTERVIEW.location,
-      question1: t("roleQuestion1"),
-      question2: t("roleQuestion2"),
-    });
+    const promptById: Record<string, keyof Dict> = {
+      fullName: "qName",
+      experience: "qWorkExperience",
+      location: "qLocation",
+      roleQuestion1: "qRole1",
+      roleQuestion2: "qRole2",
+    };
+    const prompt = q.prompt ?? promptById[q.id];
+
+    if (prompt) {
+      return t(prompt, {
+        location: INTERVIEW.location,
+        question1: t("roleQuestion1"),
+        question2: t("roleQuestion2"),
+      });
+    }
+
+    return q.text?.replaceAll("{location}", INTERVIEW.location) ?? "";
   };
 
   function continueToFirstQuestion() {
