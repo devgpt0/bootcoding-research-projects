@@ -1,11 +1,22 @@
 # Havet homepage (Next.js App Router)
 
-Run from THIS folder (the one containing package.json):
+## Environment
+
+The frontend and backend use separate environment files. Copy `frontend/.env.example` to `frontend/.env` and `whatsapp_backend/.env.example` to `whatsapp_backend/.env`, then fill in each file's values. Do not commit either `.env` file.
+
+
+Run the frontend from this folder (the one containing this README and `package.json`):
 
     npm install
     npm run dev
 
-Then open http://localhost:3000
+Then open http://localhost:3010
 
-The OTP is front-end only (any 6 digits verify). Wire `sendCode`, `resend` and `verify`
-in `components/PhoneOtpFlow.tsx` (see the TODO comments) to your WhatsApp OTP backend.
+Run the backend in a second terminal from `whatsapp_backend/nestjs`:
+
+    npm install
+    npm run dev
+
+The backend reads settings from `whatsapp_backend/.env` and listens on port 8000 by default. Set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` in `frontend/.env` so the browser client can call it.
+
+Phone and OTP requests use `NEXT_PUBLIC_API_URL` to call the NestJS backend. Configure the Meta WhatsApp credentials and `OTP_SECRET` in `whatsapp_backend/.env`.

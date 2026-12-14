@@ -1,0 +1,265 @@
+.page {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 50% 42%, #51463f 0%, #312d2b 45%, #151515 100%);
+}
+
+.resume,
+.interview,
+.statusCard {
+  width: min(100%, 520px);
+}
+
+.resume {
+  min-height: min(760px, calc(100dvh - 48px));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.brandMark {
+  width: 108px;
+  height: 108px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 24px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.brandMark img {
+  width: 54px;
+  height: 54px;
+}
+
+.resume h1 {
+  font-size: clamp(32px, 8vw, 48px);
+  line-height: 1.15;
+  font-weight: 750;
+}
+
+.intro {
+  margin: 12px 0 28px;
+  color: #eee;
+  font-size: clamp(17px, 4vw, 22px);
+}
+
+.resumeButton {
+  width: 100%;
+  min-height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 12px 20px;
+  border-radius: 18px;
+  background: #fa5b00;
+  color: #fff;
+  font-size: clamp(18px, 4.8vw, 24px);
+  font-weight: 700;
+}
+
+.resumeButton:disabled {
+  opacity: .65;
+}
+
+.resumeButton span {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.meta {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+  text-align: left;
+}
+
+.meta > div {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid #454545;
+  border-radius: 18px;
+  background: #1d1d1d;
+}
+
+.meta span,
+.meta strong {
+  display: block;
+}
+
+.meta span {
+  margin-bottom: 8px;
+  color: #ddd;
+  font-size: 15px;
+}
+
+.meta strong {
+  overflow-wrap: anywhere;
+  font-size: 18px;
+}
+
+.volume {
+  margin-top: auto;
+  padding-top: 36px;
+  color: #eee;
+}
+
+.interview {
+  overflow: hidden;
+  border: 1px solid #393939;
+  border-radius: 20px;
+  background: #1d1d1d;
+  box-shadow: 0 20px 70px #0005;
+}
+
+.header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px;
+  background: #080808;
+  font-weight: 600;
+}
+
+.header span:last-child {
+  color: #c9c9c9;
+  font-weight: 400;
+}
+
+.progress {
+  height: 3px;
+  background: #454545;
+}
+
+.progress i {
+  height: 100%;
+  display: block;
+  background: #fa5b00;
+  transition: width .2s ease;
+}
+
+.questionPanel {
+  padding: clamp(22px, 6vw, 36px);
+}
+
+.agent {
+  margin-bottom: 18px;
+  color: #ff8a4c;
+  font-weight: 600;
+}
+
+.questionPanel h1 {
+  margin-bottom: 22px;
+  font-size: clamp(22px, 5vw, 30px);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.questionPanel > p:not(.agent) {
+  margin-bottom: 24px;
+  color: #ddd;
+}
+
+.listenButton {
+  margin-bottom: 18px;
+  padding: 10px 14px;
+  border: 1px solid #626262;
+  border-radius: 24px;
+  color: #fff;
+}
+
+.options {
+  display: grid;
+  gap: 10px;
+}
+
+.options button {
+  min-height: 52px;
+  padding: 12px 16px;
+  border: 1px solid #555;
+  border-radius: 12px;
+  background: #2a2a2a;
+  color: #fff;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.options button:active {
+  background: #454545;
+}
+
+.options button:disabled {
+  opacity: .6;
+}
+
+.warning,
+.error {
+  margin: 0 0 16px;
+  color: #ffb79a;
+}
+
+.error {
+  padding: 0 20px 20px;
+  color: #ffadad;
+}
+
+.status {
+  color: #eee;
+  text-align: center;
+}
+
+.statusCard {
+  padding: 36px 24px;
+  border: 1px solid #454545;
+  border-radius: 20px;
+  background: #1d1d1d;
+  text-align: center;
+}
+
+.statusCard h1 {
+  margin: 12px 0;
+  font-size: 26px;
+}
+
+.statusCard p {
+  color: #ddd;
+  overflow-wrap: anywhere;
+}
+
+.check {
+  width: 52px;
+  height: 52px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: #168a5b;
+  font-size: 28px;
+}
+
+@media (max-width: 479px) {
+  .page {
+    padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .resume { min-height: calc(100dvh - 32px); }
+}
+
+@media (max-width: 380px) {
+  .meta { gap: 8px; }
+  .meta > div { padding: 12px; }
+  .meta strong { font-size: 16px; }
+}
+
+@media (max-width: 359px) {
+  .header { padding: 14px 16px; font-size: 14px; flex-wrap: wrap; gap: 8px; }
+  .statusCard { padding: 24px 16px; }
+}
