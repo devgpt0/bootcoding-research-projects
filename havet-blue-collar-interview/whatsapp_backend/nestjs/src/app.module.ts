@@ -7,15 +7,20 @@ import { CandidateFlowController } from './candidate-flow.controller';
 import { WhatsAppWebhookController } from './whatsapp-webhook.controller';
 import { TtsModule } from './tts/tts.module';
 import { ApplicationsModule } from './applications/applications.module';
+import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
-      envFilePath: path.resolve(__dirname, '../../.env'),
+      envFilePath: [
+        path.resolve(process.cwd(), '..', '.env'),
+        path.resolve(process.cwd(), '.env'),
+      ],
     }),
     TtsModule,
     ApplicationsModule,
+    PrismaModule,
   ],
   controllers: [CandidateFlowController, WhatsAppWebhookController],
   providers: [WhatsAppService, CandidateFlowService],

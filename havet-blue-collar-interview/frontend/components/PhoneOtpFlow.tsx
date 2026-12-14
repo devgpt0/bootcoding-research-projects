@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import Chat from "@/components/Chat";
+import { COMPANY, INTERVIEW } from "@/lib/config";
 
 const COUNTRIES = [
   { code: "+91", flag: "🇮🇳" }, { code: "+1", flag: "🇺🇸" }, { code: "+44", flag: "🇬🇧" },
@@ -163,7 +164,11 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
     setPhoneErr("");
     setOtpMsg("");
     try {
-      const result = await postJson("/candidate-flow/start", { phone });
+      const result = await postJson("/candidate-flow/start", {
+        phone,
+        role: INTERVIEW.role,
+        company: COMPANY,
+      });
       if (typeof result.message !== "string") {
         throw new Error("The backend did not confirm that an OTP was sent.");
       }

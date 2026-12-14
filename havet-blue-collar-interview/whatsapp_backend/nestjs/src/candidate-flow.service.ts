@@ -365,45 +365,46 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
 
     const inviteButtonTemplate = process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE?.trim();
     const inviteTemplate = process.env.WHATSAPP_INVITE_TEMPLATE?.trim();
-    if (!inviteButtonTemplate && !inviteTemplate) {
-      throw new BadGatewayException('WhatsApp invitation template is not configured');
-    }
 
     const sessionToken = this.newSessionToken();
     let inviteMessageId = 'unknown';
-    try {
-      if (inviteButtonTemplate) {
-        const result = await this.wa.sendInviteButtonTemplate(
-          phone,
-          session.name,
-          session.company || this.companyName(),
-          inviteButtonTemplate,
-          process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
+
+    if (inviteButtonTemplate || inviteTemplate) {
+      try {
+        if (inviteButtonTemplate) {
+          const result = await this.wa.sendInviteButtonTemplate(
+            phone,
+            session.name,
+            session.company || this.companyName(),
+            inviteButtonTemplate,
+            process.env.WHATSAPP_INVITE_BUTTON_TEMPLATE_LANG?.trim() || 'en_US',
+          );
+          inviteMessageId = result?.messages?.[0]?.id || 'unknown';
+        } else if (inviteTemplate) {
+          const result = await this.wa.sendInviteTemplate(
+            phone,
+            session.name,
+            inviteTemplate,
+            process.env.WHATSAPP_INVITE_TEMPLATE_LANG?.trim() || 'en_US',
+          );
+          inviteMessageId = result?.messages?.[0]?.id || 'unknown';
+        }
+
+        console.log('[WhatsApp invite] send result', {
+          phone: this.maskPhone(phone),
+          messageId: inviteMessageId,
+          accepted: true,
+        });
+      } catch (error) {
+        const code = error instanceof WhatsAppError ? error.code : undefined;
+        this.log.warn(
+          `WhatsApp invitation template was not sent${code ? ` (Meta error ${code})` : ''}; continuing with direct interview verification.`,
         );
-        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
-      } else if (inviteTemplate) {
-        const result = await this.wa.sendInviteTemplate(
-          phone,
-          session.name,
-          inviteTemplate,
-          process.env.WHATSAPP_INVITE_TEMPLATE_LANG?.trim() || 'en_US',
-        );
-        inviteMessageId = result?.messages?.[0]?.id || 'unknown';
-      } else {
-        throw new BadGatewayException('WhatsApp invitation template is not configured');
       }
-    } catch (error) {
-      const code = error instanceof WhatsAppError ? error.code : undefined;
-      throw new BadGatewayException(
-        `Could not send WhatsApp invitation template${code ? ` (Meta error ${code})` : ''}. Please check the template configuration and try again.`,
-      );
+    } else {
+      this.log.warn('WhatsApp invitation template is not configured; continuing with direct interview verification.');
     }
 
-    console.log('[WhatsApp invite] send result', {
-      phone: this.maskPhone(phone),
-      messageId: inviteMessageId,
-      accepted: true,
-    });
     session.stage = 'INVITED';
     session.otpHash = undefined;
     session.otpExpires = undefined;
