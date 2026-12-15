@@ -1,56 +1,148 @@
-# Candidate WhatsApp assessment: Next.js + NestJS + Meta Cloud API
+# Havet Blue Collar Interview
 
-The candidate experience is the Next.js app in `havet-Frontend`. The API used by the run instructions below is NestJS in `backend/nestjs`. A copy of the NestJS backend source is also present at `havet-Frontend/whatsapp_backend/nestjs`; it is backend code, not frontend code, and is excluded from the frontend TypeScript project. Candidate OTP generation and verification run in NestJS; Meta WhatsApp Cloud API sends the OTP using an approved Authentication template.
+This repository contains the Havet blue-collar voice interview application.
 
-## Meta setup
+## Project structure
 
-1. Create a Meta developer app and add the WhatsApp product.
-2. In WhatsApp > API Setup, copy the temporary access token and the **Phone number ID** (not the displayed phone number) into `backend/nestjs/.env` using `.env.example`.
-3. Add and verify your own WhatsApp number as a test recipient in the Meta setup.
-4. Use an approved Authentication template (default name `verification_code`, language `en_US`) for the OTP. Meta's authentication template needs an OTP body parameter and copy-code button.
-5. For the invitation, use the active Utility template `candidate_invite` with body variables `{{1}}` (candidate name) and `{{2}}` (company name), plus the configured quick-reply buttons. After the candidate chooses “Yes, I'm Interested,” NestJS sends the assessment link as a text message.
-
-The Meta test number is for development and only sends to added/verified test recipients. Real business messaging is subject to Meta approval and current pricing/policies. Real WhatsApp delivery cannot work until the Meta values and approved templates are configured. The candidate web flow/UI can still be viewed without credentials; OTP send will report that credentials need configuring.
-
-## Run on Windows
-
-Install dependencies once with `npm install` in both `backend\nestjs` and `havet-Frontend`. Configure the existing backend `.env` files and `havet-Frontend\.env.local`; do not overwrite files that already contain your credentials.
-
-Open three PowerShell terminals:
-
-### Terminal 1 — NestJS backend
-
+```text
+havet-blue-collar-interview/
+├── frontend/                 # Next.js interview application
+└── whatsapp_backend/nestjs/  # NestJS API, WhatsApp flow, and storage
 ```
-Set-Location 'C:\Users\RIYA\Desktop\whatsapp\bootcoding-research-projects\backend\nestjs'
+
+## Prerequisites
+
+- Node.js 20 or later
+- npm
+- A running NestJS backend
+- Optional Meta WhatsApp Cloud API credentials
+- Optional Sarvam credentials for speech-to-text and text-to-speech
+- Optional PostgreSQL database for Prisma migrations
+
+## Environment setup
+
+The frontend and backend use separate environment files:
+
+```bash
+cp havet-blue-collar-interview/frontend/.env.example havet-blue-collar-interview/frontend/.env
+cp havet-blue-collar-interview/whatsapp_backend/.env.example havet-blue-collar-interview/whatsapp_backend/.env
+```
+
+Example frontend settings:
+
+```env
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+SARVAM_API_KEY=your-sarvam-api-key
+SARVAM_TTS_MODEL=bulbul:v4-flash
+SARVAM_STT_MODEL=saaras:v4
+```
+
+Do not commit real `.env` files or credentials.
+
+## Run locally
+
+Start the NestJS backend:
+
+```bash
+cd havet-blue-collar-interview/whatsapp_backend/nestjs
+npm install
 npm run dev
 ```
 
-NestJS listens on `http://127.0.0.1:8000`.
+In a second terminal, start the frontend:
 
-### Terminal 2 — Next.js frontend
-
-```
-Set-Location 'C:\Users\RIYA\Desktop\whatsapp\bootcoding-research-projects\havet-Frontend'
+```bash
+cd havet-blue-collar-interview/frontend
+npm install
 npm run dev
 ```
 
-Open `http://localhost:3001`. Set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000` in `havet-Frontend\.env.local`.
+Open:
 
-### Terminal 3 — ngrok webhook tunnel
+- Frontend: http://localhost:3010
+- Backend: http://localhost:8000
 
+## Candidate interview flow
+
+1. The candidate selects a role and enters the interview.
+2. The candidate enters an international phone number.
+3. The frontend sends `POST /candidate-flow/start` with the phone number, company, and role.
+4. NestJS generates a six-digit OTP and sends it through the Meta WhatsApp Cloud API.
+5. The candidate enters the OTP in the frontend.
+6. The frontend sends `POST /candidate-flow/verify`.
+7. After verification, NestJS creates a session token and the browser continues the interview.
+8. The candidate selects a language, reviews the job, and gives consent.
+9. The candidate completes camera, voice, and interview checks.
+10. Answers and voice recordings are submitted to the application.
+11. The interview is marked completed or declined.
+
+## Frontend features
+
+- Next.js App Router
+- Browser camera verification
+- MediaPipe face-landmarker checks
+- Voice recording and playback
+- Localized languages
+- Role-specific interview questions
+- WhatsApp OTP entry
+- Consent and permission checks
+- Voice-agent assessment links
+- Interview submission
+
+## Frontend routes
+
+- `/` — interview entry page
+- `/voice-agent` — voice-agent entry flow
+- `/voice-agent/[code]` — assessment identified by a session code
+
+## Backend API routes
+
+- `POST /candidate-flow/start` — start the candidate flow and send OTP
+- `POST /candidate-flow/verify` — verify OTP
+- `GET /candidate-flow/session` — retrieve candidate session status
+- `POST /candidate-flow/language` — save language preference
+- `POST /candidate-flow/interest` — accept or decline the interview
+- `POST /candidate-flow/consent` — record assessment consent
+- `GET /candidate-flow/questions` — return interview questions
+- `POST /candidate-flow/submit` — submit assessment answers
+- `GET /candidate-flow/assessment/:code` — load a linked assessment
+- `POST /candidate-flow/assessment/:code/answer` — save an assessment answer
+- `POST /candidate-flow/assessment/:code/submit` — submit a linked assessment
+- `POST /api/tts` or `POST /tts` — synthesize text to speech
+- `POST /api/applications` — submit application metadata and voice recordings
+- `POST /api/stt` — transcribe recorded voice
+
+## Storage
+
+Candidate-flow sessions are currently stored in SQLite using `better-sqlite3`. The default database file is `havet-blue-collar-interview/whatsapp_backend/nestjs/candidates-nest.db`, unless `DATABASE_PATH` is configured.
+
+Prisma/PostgreSQL configuration and migrations are also included. Keep the Prisma schema synchronized with the application models before using PostgreSQL as the production storage source.
+
+Do not commit:
+
+- Real `.env` files
+- WhatsApp, OTP, database, or Sarvam secrets
+- `node_modules/`
+- `.next/`
+- `dist/`
+- `generated/`
+- SQLite database files
+- Candidate recordings or application-data directories
+
+## Useful commands
+
+```bash
+npm run dev
+npm run build
+npm start
 ```
-ngrok http 8000
+
+Backend Prisma commands:
+
+```bash
+cd havet-blue-collar-interview/whatsapp_backend/nestjs
+npm run prisma:generate
+npm run prisma:validate
+npm run prisma:migrate:dev
+npm run prisma:migrate:deploy
 ```
-
-In Meta's WhatsApp webhook settings, use the ngrok HTTPS forwarding URL with `/webhooks/whatsapp` appended (for example, `https://<ngrok-host>/webhooks/whatsapp`). Set the webhook verify token to match `WHATSAPP_VERIFY_TOKEN` in the backend environment and subscribe to `messages`. Keep ngrok running; if its URL changes, update the Meta callback URL.
-
-For assessment links opened on a phone connected to the same Wi-Fi, set `ASSESSMENT_BASE_URL` to `http://<PC-LAN-IP>:3001/voice-agent` in the backend environment. Find the PC's IPv4 address with `ipconfig`.
-
-## Flow/API
-
-- `POST /candidate-flow/start`: generate and send OTP via Meta.
-- `POST /candidate-flow/verify`: verify OTP, issue bearer session token.
-- `POST /candidate-flow/language`, `/interest`, `/consent`; `GET /candidate-flow/session`, `/questions`; `POST /candidate-flow/submit`.
-- `POST /send-whatsapp`: send a text message via Cloud API.
-
-The five Warehouse questions are demo content. Replace with approved assessment questions before production use.
