@@ -137,6 +137,7 @@ export default function CameraVerification({
   const listenersRef = useRef<TrackListener[]>([]);
   const mountedRef = useRef(true);
   const testGenerationRef = useRef(0);
+  const lastVideoTimestampRef = useRef(0);
   const [phase, setPhase] = useState<CameraPhase>("idle");
   const [errorKey, setErrorKey] = useState<CameraErrorKey | null>(null);
   const [faceFeedback, setFaceFeedback] = useState<FaceFeedbackKey | null>(null);
@@ -274,10 +275,19 @@ export default function CameraVerification({
 
         // Ten inferences per second are sufficient for framing and keep the
         // camera check responsive on mid-range phones.
-        if (now - lastCheckAt >= 100 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+        if (
+          now - lastCheckAt >= 100 &&
+          video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+          !video.paused &&
+          !video.ended &&
+          video.videoWidth > 0 &&
+          video.videoHeight > 0
+        ) {
           lastCheckAt = now;
+          const timestamp = Math.max(Math.round(now), lastVideoTimestampRef.current + 1);
+          lastVideoTimestampRef.current = timestamp;
           try {
-            const result = detectVideoFrame(landmarker, video, now);
+            const result = detectVideoFrame(landmarker, video, timestamp);
             let status: ReturnType<typeof getFaceFramingStatus> | "cameraFaceMultiple" = null;
             if (!result.faceLandmarks.length) status = "cameraFaceNoFace";
             else if (result.faceLandmarks.length !== 1) status = "cameraFaceMultiple";
