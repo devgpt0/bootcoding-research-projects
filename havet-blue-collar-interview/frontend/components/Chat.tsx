@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -9,6 +8,7 @@ import { QUESTIONS, STEPS, type Answer, type Question } from "@/lib/questions";
 import { loadSession, newSession, saveLang, saveSession, type Session } from "@/lib/session";
 import Composer from "./Composer";
 import CameraVerification from "./CameraVerification";
+import CandidateProfileSetup from "./CandidateProfileSetup";
 import Icon from "./Icon";
 import Sheet from "./Sheet";
 import { VoicePlayer } from "./Voice";
@@ -40,11 +40,13 @@ export default function Chat({
   linkStatus = "ready",
   linkError = "",
   autoStart = false,
+  sessionToken,
 }: {
   startFresh?: boolean;
   linkStatus?: LinkStatus;
   linkError?: string;
   autoStart?: boolean;
+  sessionToken?: string;
 }) {
   const [session, setSession] = useState<Session | null>(null);
   const [lang, setLang] = useState(findLanguage("hi") ?? LANGUAGES[0]);
@@ -52,6 +54,7 @@ export default function Chat({
   const [sheet, setSheet] = useState<"lang" | "help" | null>(null);
   const [typing, setTyping] = useState(false);
   const [welcomeDone, setWelcomeDone] = useState(false);
+  const [profileDone, setProfileDone] = useState(false);
   const [languageChosen, setLanguageChosen] = useState(false);
   const [cameraVerified, setCameraVerified] = useState(false);
   const [cameraCheckPassed, setCameraCheckPassed] = useState(false);
@@ -258,6 +261,7 @@ export default function Chat({
     setJustDone(false);
     setSendError(false);
     setWelcomeDone(false);
+    setProfileDone(false);
     setLanguageChosen(false);
     setCameraVerified(false);
     setJobDetailsConfirmed(false);
@@ -283,6 +287,8 @@ export default function Chat({
           id,
           consentAt,
           lang: lang.code,
+          role: INTERVIEW.role,
+          location: INTERVIEW.location,
           answers,
         })
       );
@@ -321,17 +327,21 @@ export default function Chat({
 
   const step = done
     ? STEPS.length
-    : !welcomeCompleted
+    : !profileDone
       ? 1
-      : !languageChosen
+      : !cameraVerified
         ? 2
-        : !started
+        : !welcomeCompleted
           ? 3
-          : !cameraVerified
-            ? 3
-            : !jobDetailsConfirmed
-              ? 4
-              : activeQuestion?.step ?? STEPS.length;
+          : !languageChosen
+            ? 4
+            : !started
+              ? 5
+              : !cameraVerified
+                ? 5
+                : !jobDetailsConfirmed
+                  ? 6
+                  : activeQuestion?.step ?? STEPS.length;
 
   const title =
     linkStatus === "loading"
@@ -342,39 +352,38 @@ export default function Chat({
           ? "Interview link unavailable"
           : done
             ? t("allDone")
-            : !welcomeCompleted
-              ? t("tapToStart")
-              : !languageChosen
-                ? t("chooseLanguage")
-                : !started
-                  ? t("volumeCheck")
-                  : !cameraVerified
-                    ? t("cameraTitle")
+            : !profileDone
+              ? t("profileTitle")
+              : !cameraVerified
+                ? t("cameraTitle")
+                : !languageChosen
+                  ? t("chooseLanguage")
+                  : !started
+                    ? t("volumeCheck")
                     : !jobDetailsConfirmed
                       ? t("jobDetailsTitle")
-                    : review
-                      ? t("reviewTitle")
-                      : activeQuestion
-                        ? t(STEPS[step - 1])
-                        : t("reviewTitle");
+                      : review
+                        ? t("reviewTitle")
+                        : activeQuestion
+                          ? t(STEPS[step - 1])
+                          : t("reviewTitle");
 
   const isFilled = (n: number) =>
     done ||
-    (!welcomeCompleted && n === 1) ||
-    (welcomeCompleted && !languageChosen && n < 2) ||
-    (languageChosen && !started && n < 3) ||
-    (!started && cameraCheckPassed && n === 3) ||
-    (started && !cameraVerified && n < 3) ||
-    (started && cameraVerified && !jobDetailsConfirmed && n < 4) ||
-    (started && cameraVerified && jobDetailsConfirmed && (!activeQuestion || n < step));
+    (!profileDone && n === 1) ||
+    (profileDone && !cameraVerified && n < 3) ||
+    (cameraVerified && !languageChosen && n < 4) ||
+    (languageChosen && !started && n < 5) ||
+    (started && !jobDetailsConfirmed && n < 6) ||
+    (started && jobDetailsConfirmed && (!activeQuestion || n < step));
 
   const isCurrent = (n: number) =>
-    (!welcomeCompleted && n === 1) ||
-    (welcomeCompleted && !languageChosen && n === 2) ||
-    (languageChosen && !started && n === 3) ||
-    (started && !cameraVerified && n === 3) ||
-    (started && cameraVerified && !jobDetailsConfirmed && n === 4) ||
-    (started && cameraVerified && jobDetailsConfirmed && n === step);
+    (!profileDone && n === 1) ||
+    (profileDone && !cameraVerified && n === 2) ||
+    (cameraVerified && !languageChosen && n === 3) ||
+    (languageChosen && !started && n === 4) ||
+    (started && !jobDetailsConfirmed && n === 5) ||
+    (started && jobDetailsConfirmed && n === step);
 
   // Read role-specific questions from the currently selected locale.
   // This keeps the dynamic interview questions in the candidate's language.
@@ -417,7 +426,7 @@ export default function Chat({
 
   // Read the language-selection question using TTS.
   useEffect(() => {
-    if (!welcomeDone || languageChosen || !session || !speak.available) {
+    if (!welcomeDone || !profileDone || !cameraVerified || languageChosen || !session || !speak.available) {
       return;
     }
 
@@ -430,6 +439,8 @@ export default function Chat({
     }
   }, [
     welcomeDone,
+    profileDone,
+    cameraVerified,
     languageChosen,
     session,
     lang.code,
@@ -716,10 +727,21 @@ export default function Chat({
                 {t("newPerson")}
               </button>
             </>
-          ) : !welcomeDone ? (
-            <StartScreen
+          ) : !profileDone ? (
+            <CandidateProfileSetup
               t={t}
-              onStart={() => setWelcomeDone(true)}
+              sessionToken={sessionToken}
+              onComplete={() => {
+                setProfileDone(true);
+                setWelcomeDone(true);
+                speak.stop();
+              }}
+            />
+          ) : !cameraVerified ? (
+            <CameraVerification
+              t={t}
+              onVerificationChange={setCameraCheckPassed}
+              onContinue={() => setCameraVerified(true)}
             />
           ) : !languageChosen ? (
             <LanguageScreen
@@ -733,12 +755,6 @@ export default function Chat({
               t={t}
               onPlaySound={() => speak.say(plain(t("volumeSample")))}
               onConfirm={start}
-            />
-          ) : !cameraVerified ? (
-            <CameraVerification
-              t={t}
-              onVerificationChange={setCameraCheckPassed}
-              onContinue={() => setCameraVerified(true)}
             />
           ) : !jobDetailsConfirmed ? (
             <JobDetailsScreen t={t} language={lang.code} onContinue={continueToFirstQuestion} />

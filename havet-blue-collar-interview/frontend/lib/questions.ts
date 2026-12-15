@@ -36,8 +36,8 @@ export const DEFAULT_QUESTIONS: Question[] = [
       { id: "no", icon: "×", label: "no" },
     ],
   },
-  { id: "roleQuestion1", step: 8, type: "voice", prompt: "qRole1" },
-  { id: "roleQuestion2", step: 9, type: "voice", prompt: "qRole2" },
+  { id: "roleQuestion1", step: 8, type: "voice", transcribe: true, prompt: "qRole1" },
+  { id: "roleQuestion2", step: 9, type: "voice", transcribe: true, prompt: "qRole2" },
 ];
 
 export const QUESTIONS: Question[] = DEFAULT_QUESTIONS;
@@ -59,11 +59,12 @@ export function buildDynamicQuestions(raw: RawRoleQuestion[]): Question[] {
       };
     }
     return {
-      id: q.id,
-      step,
-      type: "voice",
-      text: q.text,
-    };
+  id: q.id,
+  step,
+  type: "voice",
+  text: q.text,
+  transcribe: true,
+};
   });
 }
 

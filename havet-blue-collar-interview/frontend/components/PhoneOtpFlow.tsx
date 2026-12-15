@@ -88,6 +88,7 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
   const [seconds, setSeconds] = useState(RESEND_SECONDS);
   const [sending, setSending] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [verifiedSessionToken, setVerifiedSessionToken] = useState<string>();
   const [mounted, setMounted] = useState(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -242,6 +243,9 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
     try {
       const result = await postJson("/candidate-flow/verify", { phone: submittedPhone, otp: code });
       if (result.verified !== true) throw new Error("The backend did not confirm the verification.");
+      if (typeof result.session_token !== "string") throw new Error("The backend did not return a verified session.");
+      setVerifiedSessionToken(result.session_token);
+      try { window.sessionStorage.setItem("candidate_session_token", result.session_token); } catch {}
       setView("interview");
     } catch (error) {
       setOtpMsg(errorText(error));
@@ -325,7 +329,11 @@ export default function PhoneOtpFlow({ sessionToken }: { sessionToken?: string }
         </section>
       )}
       {view === "interview" && mounted && createPortal(
-        <Chat key="verified-interview" startFresh />,
+        <Chat
+          key="verified-interview"
+          startFresh
+          sessionToken={verifiedSessionToken}
+        />,
         document.body,
       )}
     </>

@@ -1,0 +1,80 @@
+.screen { width: 100%; display: flex; flex-direction: column; gap: 12px; }
+.progress { display: flex; gap: 7px; }
+.progress i { height: 4px; flex: 1; border-radius: 999px; background: #dce8e1; }
+.progress .active, .progress .complete { background: #28a978; }
+.card { padding: 14px; border: 1px solid #cfe8da; border-radius: 16px; background: #fff; }
+.card h2 { color: #103a2d; font-size: 20px; line-height: 1.25; }
+.card p { margin-top: 5px; color: #577168; font-size: 13px; }
+.genderGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.option { min-height: 118px; padding: 10px 5px; border: 1.5px solid #dfe8e3; border-radius: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: #fff; color: #173f31; font-size: 13px; font-weight: 700; }
+.option img { width: 62px; height: 62px; object-fit: contain; border-radius: 50%; background: #eff7f2; }
+.option.selected { border: 2px solid #28a978; background: #effaf4; box-shadow: 0 5px 14px #147a5317; }
+.ageList, .locationList { display: grid; gap: 8px; margin-top: 12px; }
+.ageOption, .locationOption { min-height: 52px; padding: 10px 12px; border: 1px solid #dfe8e3; border-radius: 13px; display: flex; align-items: center; justify-content: space-between; background: #fff; color: #173f31; font-size: 15px; font-weight: 650; text-align: start; }
+.ageOption.selected, .locationOption.selected { border: 2px solid #28a978; background: #effaf4; }
+.radio { width: 18px; height: 18px; border: 1.5px solid #91a99e; border-radius: 50%; display: grid; place-items: center; }
+.selected .radio { border-color: #28a978; }
+.selected .radio::after { content: ""; width: 10px; height: 10px; border-radius: 50%; background: #28a978; }
+.citySelect { width: 100%; min-height: 52px; margin-top: 8px; padding: 10px 12px; border: 1px solid #dfe8e3; border-radius: 13px; background: #fff; color: #173f31; }
+.actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px;
+  margin: 12px -14px -14px;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom));
+  border-top: 1px solid #0b4c37;
+  background: #125d43;
+}
+.backButton, .continueButton { min-height: 50px; border-radius: 13px; font-size: 15px; font-weight: 700; }
+.backButton { min-width: 52px; border: 1.5px solid #bcd8cb; background: #fff; color: #257154; box-shadow: 0 3px 10px #147a530a; }
+.continueButton { border: 1px solid #9ed4bd; background: #31a879; color: #fff; }
+.continueButton:disabled { opacity: .55; }
+.error { margin-top: 8px; color: #a33c32; font-size: 13px; }
+@media (max-height: 700px) { .genderGrid { gap: 6px; } .option { min-height: 92px; font-size: 12px; } .option img { width: 48px; height: 48px; } }
+
+:global(.interview-ui) .backButton,
+:global(.interview-ui) .continueButton {
+  color: #fff;
+}
+:global(.interview-ui) .backButton {
+  border-color: #82bda5;
+  background: #0b4c37;
+  box-shadow: none;
+}
+:global(.interview-ui) .continueButton {
+  border-color: #16875d;
+  background: #16875d;
+  color: #fff;
+  box-shadow: 0 4px 12px #062e2233;
+}
+:global(.interview-ui) .continueButton:disabled {
+  color: #fff;
+  opacity: .58;
+}
+.firstActions { grid-template-columns: minmax(0, 1fr); }
+
+:global(.interview-ui) .screen {
+  position: relative;
+  flex: 1;
+  min-height: 100%;
+  padding-bottom: 70px;
+}
+:global(.interview-ui) .card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+.actions {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  margin: 0;
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
+  border: 0;
+  background: transparent;
+}
