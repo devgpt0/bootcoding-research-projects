@@ -69,6 +69,7 @@ export default function Chat({
   const spokenLanguageConfirmation = useRef("");
   const spokenCompletion = useRef(false);
   const spokenJobDetails = useRef("");
+  const spokenReview = useRef("");
   const typingTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const speak = useSarvamSpeech(lang.code);
@@ -122,12 +123,7 @@ export default function Chat({
     if (session) saveSession(session);
   }, [session]);
 
-  useEffect(() => {
-    if (autoStart && linkStatus === "ready") {
-      setWelcomeDone(true);
-    }
-  }, [autoStart, linkStatus]);
-
+  // Automatically skip the welcome screen when the invitation requests it.
   useEffect(() => {
     if (autoStart && linkStatus === "ready") {
       setWelcomeDone(true);
@@ -254,6 +250,7 @@ export default function Chat({
     spokenCompletion.current = false;
     spokenLanguagePrompt.current = "";
     spokenLanguageConfirmation.current = "";
+    spokenReview.current = "";
     setEditingId(null);
     setJustDone(false);
     setSendError(false);
@@ -352,11 +349,11 @@ export default function Chat({
                     ? t("cameraTitle")
                     : !jobDetailsConfirmed
                       ? t("jobDetailsTitle")
-                    : review
-                      ? t("reviewTitle")
-                      : activeQuestion
-                        ? t(STEPS[step - 1])
-                        : t("reviewTitle");
+                      : review
+                        ? t("reviewTitle")
+                        : activeQuestion
+                          ? t(STEPS[step - 1])
+                          : t("reviewTitle");
 
   const isFilled = (n: number) =>
     done ||
@@ -377,8 +374,10 @@ export default function Chat({
     (started && cameraVerified && jobDetailsConfirmed && n === step);
 
   // Read role-specific questions from the currently selected locale.
-  // This keeps the dynamic interview questions in the candidate's language.
-  const jobDetailsSpeech = lang.code === "en" ? t("jobDetailsIntro") : t("interviewIntro", { role: INTERVIEW.role });
+  const jobDetailsSpeech =
+    lang.code === "en"
+      ? t("jobDetailsIntro")
+      : t("interviewIntro", { role: INTERVIEW.role });
 
   const questionText = (q: Question) => {
     const promptById: Record<string, keyof Dict> = {
@@ -388,6 +387,7 @@ export default function Chat({
       roleQuestion1: "qRole1",
       roleQuestion2: "qRole2",
     };
+
     const prompt = q.prompt ?? promptById[q.id];
 
     if (prompt) {
@@ -403,16 +403,25 @@ export default function Chat({
 
   function continueToFirstQuestion() {
     setJobDetailsConfirmed(true);
+
     const firstQuestion = QUESTIONS[0];
     const key = `${lang.code}:${firstQuestion.id}`;
+
     setQuestionAudioEndedKey("");
-    if (speak.say(plain(questionText(firstQuestion)))) spokenPrompt.current = key;
+
+    if (speak.say(plain(questionText(firstQuestion)))) {
+      spokenPrompt.current = key;
+    }
   }
 
   function replayQuestion(q: Question) {
     const key = `${lang.code}:${q.id}`;
+
     setQuestionAudioEndedKey("");
-    if (speak.say(plain(questionText(q)))) spokenPrompt.current = key;
+
+    if (speak.say(plain(questionText(q)))) {
+      spokenPrompt.current = key;
+    }
   }
 
   // Read the language-selection question using TTS.
@@ -441,8 +450,11 @@ export default function Chat({
       setQuestionAudioEndedKey("");
       return;
     }
+
     const key = `${lang.code}:${activeQuestion.id}`;
+
     if (spokenPrompt.current !== key) return;
+
     if (speak.speaking) {
       setQuestionAudioEndedKey("");
     } else {
@@ -452,50 +464,72 @@ export default function Chat({
 
   // Speak the language confirmation and Voice Check introduction.
   useEffect(() => {
-    if (!languageChosen || started) return;
+    if (
+      !session ||
+      done ||
+      !welcomeDone ||
+      !languageChosen ||
+      started ||
+      !speak.available ||
+      spokenLanguageConfirmation.current === lang.code
+    ) {
+      return;
+    }
 
-    const key = lang.code;
-
-    if (spokenLanguageConfirmation.current === key) return;
-
-    const voiceCheckIntro = plain(
-      t("voiceCheckIntro", {
-        language: ENGLISH_LANGUAGE_NAMES[lang.code] ?? lang.name,
-      })
-    );
-
-    const message = [ voiceCheckIntro]
+    const message = [
+      plain(t("voiceCheckIntro", {
+        language: ENGLISH_LANGUAGE_NAMES[lang.code],
+      })),
+      plain(t("playSoundInstruction")),
+    ]
       .filter(Boolean)
       .join(". ");
 
-    const timer = window.setTimeout(() => {
-      if (!speak.available) {
-        console.warn("TTS is unavailable.");
-        return;
-      }
-
-      if (speak.say(message)) {
-        spokenLanguageConfirmation.current = key;
-      }
-    }, 500);
-
-    return () => window.clearTimeout(timer);
+    if (speak.say(message)) {
+      spokenLanguageConfirmation.current = lang.code;
+    }
   }, [
+    session,
+    done,
+    welcomeDone,
     languageChosen,
     started,
     lang.code,
-    lang.name,
     speak.available,
+    dict,
   ]);
 
-  // Read the job-details introduction after the candidate passes the sound check.
+  // Read job details and the continue instruction only once per language.
   useEffect(() => {
-    if (!started || !cameraVerified || jobDetailsConfirmed || !speak.available || spokenJobDetails.current === lang.code) return;
+    if (
+      !started ||
+      !cameraVerified ||
+      jobDetailsConfirmed ||
+      !speak.available ||
+      spokenJobDetails.current === lang.code
+    ) {
+      return;
+    }
 
-    if (speak.say(plain(jobDetailsSpeech))) {
+    const message = [
+      plain(jobDetailsSpeech),
+      plain(t("looksRightContinueInstruction")),
+    ]
+      .filter(Boolean)
+      .join(". ");
+
+    if (speak.say(message)) {
       spokenJobDetails.current = lang.code;
     }
-  }, [started, cameraVerified, jobDetailsConfirmed, jobDetailsSpeech, lang.code, speak.available]);
+  }, [
+    started,
+    cameraVerified,
+    jobDetailsConfirmed,
+    jobDetailsSpeech,
+    lang.code,
+    speak.available,
+    dict,
+  ]);
 
   // Read each predefined interview question using TTS.
   useEffect(() => {
@@ -527,6 +561,17 @@ export default function Chat({
     speak.available,
   ]);
 
+  // Read the answer-review instruction when the review screen appears.
+  useEffect(() => {
+    if (!review || !speak.available || spokenReview.current === lang.code) {
+      return;
+    }
+
+    if (speak.say(plain(t("reviewPrompt")))) {
+      spokenReview.current = lang.code;
+    }
+  }, [review, lang.code, speak.available, dict]);
+
   // Read all completion messages after the completion screen renders.
   useEffect(() => {
     if (
@@ -540,7 +585,6 @@ export default function Chat({
 
     const timer = window.setTimeout(() => {
       const completionMessage = [
-        t("completionThanks"),
         t("msgThanks"),
         t("msgShared"),
       ]
@@ -561,14 +605,29 @@ export default function Chat({
     speak.available,
   ]);
 
-  const bubble = (key: string, text: string, extra?: ReactNode, replay?: () => void) => (
+  const bubble = (
+    key: string,
+    text: string,
+    extra?: ReactNode,
+    replay?: () => void
+  ) => (
     <Incoming key={key} text={text}>
       {extra}
-      {replay && <button type="button" className="question-replay" aria-label={t("replayQuestion")} onClick={replay}><Icon name="speaker" size={24} /></button>}
+      {replay && (
+        <button
+          type="button"
+          className="question-replay"
+          aria-label={t("replayQuestion")}
+          onClick={replay}
+        >
+          <Icon name="speaker" size={24} />
+        </button>
+      )}
     </Incoming>
   );
 
-  const ask = (q: Question) => bubble(q.id, questionText(q), undefined, () => replayQuestion(q));
+  const ask = (q: Question) =>
+    bubble(q.id, questionText(q), undefined, () => replayQuestion(q));
 
   const languageGrid = (
     <div className="langs">
@@ -585,9 +644,7 @@ export default function Chat({
           }}
         >
           {l.name}
-          {l.code === lang.code && (
-            <Icon name="check" size={18} />
-          )}
+          {l.code === lang.code && <Icon name="check" size={18} />}
         </button>
       ))}
     </div>
@@ -732,6 +789,7 @@ export default function Chat({
               englishLanguage={ENGLISH_LANGUAGE_NAMES[lang.code]}
               t={t}
               onPlaySound={() => speak.say(plain(t("volumeSample")))}
+              onRetry={() => speak.say(plain(t("volumeRetry")))}
               onConfirm={start}
             />
           ) : !cameraVerified ? (
@@ -741,7 +799,11 @@ export default function Chat({
               onContinue={() => setCameraVerified(true)}
             />
           ) : !jobDetailsConfirmed ? (
-            <JobDetailsScreen t={t} language={lang.code} onContinue={continueToFirstQuestion} />
+            <JobDetailsScreen
+              t={t}
+              language={lang.code}
+              onContinue={continueToFirstQuestion}
+            />
           ) : (
             <>
               {answered.map((q) => (
@@ -778,8 +840,12 @@ export default function Chat({
                       q={activeQuestion}
                       t={t}
                       language={lang.code}
-                      questionAudioEnded={questionAudioEndedKey === `${lang.code}:${activeQuestion.id}`}
-                      speakPrompt={() => { speak.say(plain(t("quietEnvironmentPrompt"))); }}
+                      questionAudioEnded={
+                        questionAudioEndedKey === `${lang.code}:${activeQuestion.id}`
+                      }
+                      speakPrompt={() => {
+                        speak.say(plain(t("quietEnvironmentPrompt")));
+                      }}
                       onAnswer={(a) => answer(activeQuestion, a)}
                     />
                   )}
@@ -805,38 +871,51 @@ export default function Chat({
           <div ref={end} className="end" />
         </div>
 
-        {session && !done && started && jobDetailsConfirmed && !typing && activeQuestion?.type !== "choice" && (
-          <footer className="tray">
-            {activeQuestion ? (
-              <Composer
-                key={`answer-${activeQuestion.id}`}
-                q={activeQuestion}
-                t={t}
-                language={lang.code}
-                questionAudioEnded={questionAudioEndedKey === `${lang.code}:${activeQuestion.id}`}
-                speakPrompt={() => { speak.say(plain(t("quietEnvironmentPrompt"))); }}
-                onAnswer={(a) => answer(activeQuestion, a)}
-              />
-            ) : (
-              <>
-                {sendError && (
-                  <div className="upload-error" role="alert" aria-live="assertive">
-                    <Icon name="mic" size={24} />
-                    <span>{t("uploadFailure")}</span>
-                  </div>
-                )}
+        {session &&
+          !done &&
+          started &&
+          jobDetailsConfirmed &&
+          !typing &&
+          activeQuestion?.type !== "choice" && (
+            <footer className="tray">
+              {activeQuestion ? (
+                <Composer
+                  key={`answer-${activeQuestion.id}`}
+                  q={activeQuestion}
+                  t={t}
+                  language={lang.code}
+                  questionAudioEnded={
+                    questionAudioEndedKey === `${lang.code}:${activeQuestion.id}`
+                  }
+                  speakPrompt={() => {
+                    speak.say(plain(t("quietEnvironmentPrompt")));
+                  }}
+                  onAnswer={(a) => answer(activeQuestion, a)}
+                />
+              ) : (
+                <>
+                  {sendError && (
+                    <div
+                      className="upload-error"
+                      role="alert"
+                      aria-live="assertive"
+                    >
+                      <Icon name="mic" size={24} />
+                      <span>{t("uploadFailure")}</span>
+                    </div>
+                  )}
 
-                <button
-                  className="primary"
-                  disabled={sending}
-                  onClick={submit}
-                >
-                  {t(sending ? "sending" : sendError ? "retryUpload" : "looksRight")}
-                </button>
-              </>
-            )}
-          </footer>
-        )}
+                  <button
+                    className="primary"
+                    disabled={sending}
+                    onClick={submit}
+                  >
+                    {t(sending ? "sending" : sendError ? "retryUpload" : "looksRight")}
+                  </button>
+                </>
+              )}
+            </footer>
+          )}
 
         {sheet && (
           <Sheet
@@ -1006,7 +1085,15 @@ function LanguageScreen({
   );
 }
 
-function JobDetailsScreen({ t, onContinue, language }: { t: T; onContinue: () => void; language: string }) {
+function JobDetailsScreen({
+  t,
+  onContinue,
+  language,
+}: {
+  t: T;
+  onContinue: () => void;
+  language: string;
+}) {
   const rows: { label: string; value: string }[] = [
     { label: t("companyLabel"), value: COMPANY },
     { label: t("roleLabel"), value: INTERVIEW.role },
@@ -1031,7 +1118,11 @@ function JobDetailsScreen({ t, onContinue, language }: { t: T; onContinue: () =>
           </div>
         ))}
       </div>
-      <button className="job-details-continue" type="button" onClick={onContinue}>
+      <button
+        className="job-details-continue"
+        type="button"
+        onClick={onContinue}
+      >
         {t("looksRight")}
         <span aria-hidden="true">&rarr;</span>
       </button>
@@ -1044,12 +1135,14 @@ function VoiceCheckScreen({
   englishLanguage,
   t,
   onPlaySound,
+  onRetry,
   onConfirm,
 }: {
   language: string;
   englishLanguage: string;
   t: T;
   onPlaySound: () => void;
+  onRetry: () => void;
   onConfirm: () => void;
 }) {
   const [played, setPlayed] = useState(false);
@@ -1095,6 +1188,7 @@ function VoiceCheckScreen({
           onClick={() => {
             setPlayed(false);
             setRetry(true);
+            onRetry();
           }}
         >
           × {t("no")}
@@ -1248,16 +1342,18 @@ const Verified = () => (
 );
 
 /**
- * Reads Maaya's messages using Sarvam streaming Text-to-Speech with one consistent female voice.
+ * Reads Maaya's messages using Sarvam streaming Text-to-Speech.
  *
  * - Streams MP3 audio directly from the Next.js TTS API.
  * - Reads audio chunks as they arrive.
  * - Queues chunks until the browser is ready to append them.
  * - Stops previous speech when new speech starts.
+ * - Uses browser speech synthesis as a fallback, up to 3 attempts.
  * - Preserves the existing say() and stop() interface.
  */
 function useSarvamSpeech(language: string) {
   const [speaking, setSpeaking] = useState(false);
+
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const mediaSourceRef = useRef<MediaSource | null>(null);
   const sourceBufferRef = useRef<SourceBuffer | null>(null);
@@ -1267,6 +1363,7 @@ function useSarvamSpeech(language: string) {
 
   const queueRef = useRef<ArrayBuffer[]>([]);
   const streamEndedRef = useRef(false);
+  const fallbackAttemptsRef = useRef(0);
 
   function stop() {
     setSpeaking(false);
@@ -1274,6 +1371,14 @@ function useSarvamSpeech(language: string) {
 
     abortRef.current?.abort();
     abortRef.current = null;
+
+    // Stop any browser speech fallback from a previous request.
+    if (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window
+    ) {
+      window.speechSynthesis.cancel();
+    }
 
     queueRef.current = [];
     streamEndedRef.current = false;
@@ -1336,7 +1441,42 @@ function useSarvamSpeech(language: string) {
     }
   }
 
-  const fallbackAttemptsRef = useRef(0);
+  function playBrowserFallback(text: string, id: number) {
+    if (
+      requestId.current !== id ||
+      typeof window === "undefined" ||
+      !("speechSynthesis" in window) ||
+      fallbackAttemptsRef.current >= 3
+    ) {
+      if (requestId.current === id) {
+        setSpeaking(false);
+      }
+      return;
+    }
+
+    fallbackAttemptsRef.current++;
+
+    window.speechSynthesis.cancel();
+
+    const utterance = new SpeechSynthesisUtterance(text);
+
+    utterance.lang =
+      language === "en" ? "en-IN" : `${language}-IN`;
+
+    utterance.onend = () => {
+      if (requestId.current === id) {
+        setSpeaking(false);
+      }
+    };
+
+    utterance.onerror = () => {
+      if (requestId.current === id) {
+        setSpeaking(false);
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  }
 
   async function generateAndPlay(text: string, id: number) {
     const controller = new AbortController();
@@ -1348,6 +1488,7 @@ function useSarvamSpeech(language: string) {
           /\/api$/,
           ""
         ) || "";
+
       const response = await fetch(`${apiBase}/api/tts`, {
         method: "POST",
         headers: {
@@ -1421,8 +1562,7 @@ function useSarvamSpeech(language: string) {
               console.error("Sarvam SourceBuffer error.");
             });
 
-            // Start reading the network stream immediately.
-            // Do not wait for audio.play() before reading chunks.
+            // Read the network stream as audio chunks arrive.
             const reader = response.body!.getReader();
 
             let playbackStarted = false;
@@ -1441,7 +1581,7 @@ function useSarvamSpeech(language: string) {
                 queueRef.current.push(chunk);
                 processQueue(id);
 
-                // Attempt playback as soon as the first audio chunk arrives.
+                // Start playback when the first audio chunk arrives.
                 if (!playbackStarted) {
                   playbackStarted = true;
 
@@ -1450,7 +1590,8 @@ function useSarvamSpeech(language: string) {
                       "Audio playback could not start:",
                       error
                     );
-                    if (requestId.current === id) setSpeaking(false);
+
+                    playBrowserFallback(text, id);
                   });
                 }
               }
@@ -1462,8 +1603,13 @@ function useSarvamSpeech(language: string) {
             processQueue(id);
           } catch (error) {
             if (requestId.current === id) {
-              console.error("Sarvam streaming playback error:", error);
+              console.error(
+                "Sarvam streaming playback error:",
+                error
+              );
+
               stop();
+              playBrowserFallback(text, requestId.current);
             }
           }
         },
@@ -1474,27 +1620,11 @@ function useSarvamSpeech(language: string) {
         return;
       }
 
+      if (requestId.current !== id) return;
+
       console.error("Sarvam TTS error:", error);
 
-      if (
-        typeof window !== "undefined" &&
-        "speechSynthesis" in window &&
-        fallbackAttemptsRef.current < 3
-      ) {
-        fallbackAttemptsRef.current += 1;
-        window.speechSynthesis.cancel();
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = language === "en" ? "en-IN" : `${language}-IN`;
-        utterance.onend = () => {
-          if (requestId.current === id) setSpeaking(false);
-        };
-        utterance.onerror = () => {
-          if (requestId.current === id) setSpeaking(false);
-        };
-        window.speechSynthesis.speak(utterance);
-      } else if (requestId.current === id) {
-        setSpeaking(false);
-      }
+      playBrowserFallback(text, id);
     }
   }
 
@@ -1504,6 +1634,7 @@ function useSarvamSpeech(language: string) {
     stop();
 
     const id = requestId.current;
+
     setSpeaking(true);
 
     void generateAndPlay(text, id);
