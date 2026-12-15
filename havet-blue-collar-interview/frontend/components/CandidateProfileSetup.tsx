@@ -59,7 +59,7 @@ export default function CandidateProfileSetup({ t, sessionToken, onComplete }: {
   }
 
   return (
-    <section className={styles.screen} aria-label={t("profileTitle")}> 
+    <section className={styles.screen} aria-label={t("profileTitle")}>
       <div className={styles.progress} aria-label={t("profileStepOf", { n: step, total: 3 })}>
         {[1, 2, 3].map((n) => <i key={n} className={n < step ? styles.complete : n === step ? styles.active : ""} />)}
       </div>

@@ -356,6 +356,8 @@ export default function Chat({
               ? t("profileTitle")
               : !cameraVerified
                 ? t("cameraTitle")
+                : !welcomeCompleted
+                  ? t("tapToStart")
                 : !languageChosen
                   ? t("chooseLanguage")
                   : !started
@@ -733,7 +735,6 @@ export default function Chat({
               sessionToken={sessionToken}
               onComplete={() => {
                 setProfileDone(true);
-                setWelcomeDone(true);
                 speak.stop();
               }}
             />
@@ -743,6 +744,8 @@ export default function Chat({
               onVerificationChange={setCameraCheckPassed}
               onContinue={() => setCameraVerified(true)}
             />
+          ) : !welcomeCompleted ? (
+            <StartScreen t={t} onStart={() => setWelcomeDone(true)} />
           ) : !languageChosen ? (
             <LanguageScreen
               t={t}
