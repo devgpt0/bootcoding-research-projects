@@ -17,6 +17,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import * as fs from 'fs';
 import * as path from 'path';
 import { WhatsAppError, WhatsAppService } from './whatsapp.service';
+import { PrismaService } from './prisma/prisma.service';
 
 type Stage = 'OTP_SENT' | 'INVITED' | 'LINK_SENT' | 'QUESTIONS' | 'ASSESSMENT' | 'DONE' | 'DECLINED';
 type Language = 'en' | 'hi';
@@ -93,7 +94,10 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(CandidateFlowService.name);
   private db!: Database.Database;
 
-  constructor(private readonly wa: WhatsAppService) {}
+  constructor(
+    private readonly wa: WhatsAppService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   onModuleInit() {
     const file = path.resolve(process.env.DATABASE_PATH || path.resolve(process.cwd(), 'candidates-nest.db'));
@@ -762,5 +766,31 @@ export class CandidateFlowService implements OnModuleInit, OnModuleDestroy {
       const { otpHash, otpExpires, sessionTokenHash, linkTokenHash, assessmentCode, ...safe } = session;
       return { ...safe, role: this.displayRole(session.role) };
     });
+  }
+
+  async saveProfile(genderValue: unknown, ageRangeValue: unknown, locationValue: unknown, authorization?: string) {
+    const session = this.findByToken(this.bearerToken(authorization));
+    const gender = typeof genderValue === 'string' ? genderValue : '';
+    const ageRange = typeof ageRangeValue === 'string' ? ageRangeValue : '';
+    const locationPreference = typeof locationValue === 'string' ? locationValue.trim() : '';
+
+    if (!['male', 'female', 'other'].includes(gender)) {
+      throw new BadRequestException('Invalid gender');
+    }
+    if (!['19-25', '26-35', '36-45'].includes(ageRange)) {
+      throw new BadRequestException('Invalid age range');
+    }
+    if (!locationPreference || locationPreference.length > 160) {
+      throw new BadRequestException('Invalid location preference');
+    }
+
+    const normalizedPhone = session.phone;
+    const user = await this.prisma.user.upsert({
+      where: { phone: normalizedPhone },
+      update: { gender, ageRange, locationPreference, fullName: session.name || undefined },
+      create: { phone: normalizedPhone, fullName: session.name || undefined, gender, ageRange, locationPreference },
+    });
+
+    return { saved: true, profile: { gender: user.gender, ageRange: user.ageRange, locationPreference: user.locationPreference } };
   }
 }

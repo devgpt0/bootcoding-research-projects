@@ -86,4 +86,12 @@ export class CandidateFlowController {
   all() {
     return this.flow.list();
   }
+
+  @Post('profile')
+  profile(
+    @Body() b: { gender?: unknown; ageRange?: unknown; locationPreference?: unknown },
+    @Headers('authorization') authorization?: string,
+  ) {
+    return this.flow.saveProfile(b.gender, b.ageRange, b.locationPreference, authorization);
+  }
 }

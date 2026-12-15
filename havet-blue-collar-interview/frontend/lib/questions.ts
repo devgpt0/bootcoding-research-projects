@@ -59,12 +59,11 @@ export function buildDynamicQuestions(raw: RawRoleQuestion[]): Question[] {
       };
     }
     return {
-  id: q.id,
-  step,
-  type: "voice",
-  text: q.text,
-  transcribe: true,
-};
+      id: q.id,
+      step,
+      type: "voice",
+      text: q.text,
+    };
   });
 }
 
